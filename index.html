@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>自行车过水溅水模拟</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <section id="stage">
+    <canvas id="gl"></canvas>
+    <div id="viewLabels"></div>
+
+    <header id="topbar">
+      <h1>过水溅水模拟</h1>
+      <div class="btnrow" id="playrow">
+        <button id="btnPlay" title="播放或暂停">暂停</button>
+        <button id="btnStep" title="暂停后前进一小步">单步</button>
+        <button id="btnRestart" title="从头再过一次水">重来</button>
+        <label class="inline">速度
+          <select id="selRate">
+            <option value="1">1×</option>
+            <option value="0.5">0.5×</option>
+            <option value="0.2" selected>0.2×</option>
+            <option value="0.05">0.05×</option>
+          </select>
+        </label>
+      </div>
+    </header>
+
+    <div class="btnrow" id="viewrow">
+      <button data-view="side">侧视</button>
+      <button data-view="rear">后视</button>
+      <button data-view="quarter">斜后</button>
+      <button data-view="top">俯视</button>
+      <button data-view="follow">后车视角</button>
+    </div>
+
+    <div id="legend">
+      <div class="legend-title">落水量 mL/m²</div>
+      <div class="legend-bar" id="legendBar"></div>
+      <div class="legend-ticks"><span>1</span><span>10</span><span>100</span><span>1000</span></div>
+    </div>
+    <div id="banner" hidden></div>
+  </section>
+
+  <div id="hud"></div>
+
+  <aside id="panel">
+    <nav id="tabs">
+      <button data-tab="params" class="on">参数</button>
+      <button data-tab="readout">读数</button>
+      <button data-tab="sweep">车速扫描</button>
+      <button data-tab="about">说明</button>
+    </nav>
+
+    <div class="tabpage" id="tab-params">
+      <div class="row compare-row">
+        <label class="switch"><input type="checkbox" id="chkCompare"><span>对比模式</span></label>
+        <span id="abPick" hidden>
+          <button data-ab="0" class="on">编辑 A</button>
+          <button data-ab="1">编辑 B</button>
+          <button id="btnCopyAB" title="把 A 的参数复制到 B">A→B</button>
+        </span>
+      </div>
+      <div id="paramRoot"></div>
+      <details class="group" open>
+        <summary>显示</summary>
+        <label class="switch"><input type="checkbox" id="chkTraces"><span>理论轨迹</span></label>
+        <label class="switch"><input type="checkbox" id="chkHeat" checked><span>淋湿热力图</span></label>
+        <label class="switch"><input type="checkbox" id="chkMud"><span>泥水配色</span></label>
+        <label class="switch"><input type="checkbox" id="chkLoop" checked><span>循环播放</span></label>
+        <div class="field"><div class="field-head"><span>水滴显示放大</span><output id="outBoost">3×</output></div>
+          <input type="range" id="rngBoost" min="1" max="12" step="1" value="3"></div>
+        <button id="btnShot">保存结果图</button>
+      </details>
+    </div>
+
+    <div class="tabpage" id="tab-readout" hidden></div>
+
+    <div class="tabpage" id="tab-sweep" hidden>
+      <p class="note">用当前参数（对比模式下是正在编辑的那套），在 4 m 长的水泊上分别以不同车速各跑一遍，不渲染。</p>
+      <button id="btnSweep">开始扫描</button>
+      <div id="sweepOut"></div>
+    </div>
+
+    <div class="tabpage" id="tab-about" hidden>
+      <h3>怎么看</h3>
+      <p>车固定在画面中间，路面向后移动。拖动旋转镜头，滚轮或双指缩放。人身上的颜色是累计落水量，读数页有各部位的毫升数。</p>
+      <p>打开"理论轨迹"能看到每个甩出角度的水滴往哪飞：橙色落在骑行者身上，灰色打在车架上，绿色被挡泥板拦下，蓝色落地。线越实，那个角度甩出的水越多。</p>
+      <h3>角度怎么量</h3>
+      <p>从轮胎接地点起，沿转动方向量：0° 接地点，90° 轮子正后方，180° 顶部，270° 正前方。挡泥板的"尾端位置"越小，尾巴垂得越低。</p>
+      <h3>哪些可信，哪些是估计</h3>
+      <p><b>按物理公式算的：</b>水滴沿轮缘切线甩出的速度；重力和空气阻力下的飞行（阻力系数随雷诺数变化，终端速度和雨滴实测值对得上）；与身体、车架、挡泥板的碰撞；水量守恒。</p>
+      <p><b>有公式和文献依据、带校准量的：</b>轮胎带起多少水（提拉水膜，按胎面离开水面的实际速度算）；胎纹沟槽里的水离地后很快甩空；水膜上的扰动要增长到一定程度才甩出，所以有车速门槛，车速越高甩得越早（"脱离阈值"是校准量）；水滴大小。</p>
+      <p><b>取自文献的经验数值：</b>被挤开的水一半走车头波、一半走侧波，以及它们的方向和速度（货车轮胎溅水研究）；骑行者身后的尾流（风洞实测）。侧波正好打在踩到低处的脚上。</p>
+      <p><b>我自己估的：</b>被挤开的水有多少真的飞到空中；尾流的横向宽度。</p>
+      <p><b>没有模拟：</b>水滴打到身上后的飞溅和流淌、飞行中的破碎、被挡泥板拦下的水再滴落、轮胎本身对水滴的遮挡。</p>
+      <p>没有找到专门测自行车溅水的研究，轮胎部分的依据来自汽车和货车。出处见项目里的 docs/plan.md。</p>
+      <p>所以：趋势和相对比较（装不装挡泥板、快还是慢、挡泥板该多长）可以信；毫升数是量级估计。</p>
+      <p class="note">每个画面里的点代表一小份水，为了看得见，显示时放大了。</p>
+    </div>
+  </aside>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
