@@ -6,7 +6,7 @@
 
 页面用了 ES 模块，要通过 HTTP 访问，不能直接双击 `index.html`：
 
-    cd /root/repos/bike-splash
+    cd bike-splash
     python3 -m http.server 8080
 
 然后浏览器打开 `http://<这台机器>:8080/`。部署时把整个目录当静态文件放上去即可，不需要构建。
