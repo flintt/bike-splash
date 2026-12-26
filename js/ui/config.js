@@ -1,5 +1,5 @@
 // 界面参数（给人看的单位）与模拟配置（国际单位）之间的转换，以及参数面板的结构。
-import { BIKE_PRESETS, FENDER_PRESETS } from '../physics/geometry.js';
+import { BIKE_PRESETS, FENDER_PRESETS, POSTURES } from '../physics/geometry.js';
 import { CAL } from '../physics/constants.js';
 
 export const TREADS = {
@@ -23,6 +23,8 @@ export function defaultUi() {
     fOn: false, fTh0: 70, fTh1: 215, fGapMm: 15, fWidthMm: 45,
     windHead: 0, windCross: 0, wake: true,
     follower: false, followerGap: 2, ped: false, pedSide: 1.2,
+    posture: 'sport', headUp: 25, stand: false,
+    rainOn: false, rainRate: 10, umbOn: false, umbDiaCm: 105, umbTilt: 15,
     pickupK: 1, shedN: CAL.shedN, quality: coarse ? 'low' : 'mid',
   };
 }
@@ -31,6 +33,13 @@ export function applyBikePreset(ui, key) {
   const p = BIKE_PRESETS[key]; if (!p) return;
   ui.bike = key; ui.wheelDiaCm = Math.round(p.R * 200); ui.wheelbase = p.wheelbase; ui.tireWmm = Math.round(p.tireW * 1000);
   ui.tread = p.voidDepth === 0 ? 'slick' : p.voidDepth >= 0.003 ? 'knob' : 'semi'; ui.lean = p.lean;
+  ui.posture = 'custom';
+  for (const k in POSTURES) if (POSTURES[k].lean === p.lean) applyPosture(ui, k);
+}
+export function applyPosture(ui, key) {
+  const p = POSTURES[key]; if (!p) return;
+  ui.posture = key;
+  if (p.lean != null) { ui.lean = p.lean; ui.headUp = p.headUp; }
 }
 export function applyFenderPreset(ui, key) {
   const p = FENDER_PRESETS[key]; if (!p) return;
@@ -49,11 +58,12 @@ export function toSimConfig(ui, parcelScale = 1) {
   return {
     speed: ui.speedKmh / 3.6, depth: ui.depthMm / 1000, puddleLen: ui.puddleLen, endless: ui.endless,
     R: ui.wheelDiaCm / 200, wheelbase: Math.max(ui.wheelbase, ui.wheelDiaCm / 100 + 0.3), tireW: ui.tireWmm / 1000,
-    voidDepth: tread.voidDepth, voidRatio: tread.voidRatio, lean: ui.lean, cadence: ui.cadence,
+    voidDepth: tread.voidDepth, voidRatio: tread.voidRatio, lean: ui.lean, cadence: ui.cadence, headUp: ui.headUp, stand: ui.stand,
     fenderRear: { on: ui.rOn, th0: ui.rTh0, th1: ui.rTh1, gap: ui.rGapMm / 1000, width: fw(ui.rWidthMm) },
     fenderFront: { on: ui.fOn, th0: ui.fTh0, th1: ui.fTh1, gap: ui.fGapMm / 1000, width: fw(ui.fWidthMm) },
     windHead: ui.windHead / 3.6, windCross: ui.windCross / 3.6, wake: ui.wake,
     follower: { on: ui.follower, gap: ui.followerGap }, pedestrian: { on: ui.ped, side: ui.pedSide },
+    rain: { on: ui.rainOn, rate: ui.rainRate }, umbrella: { on: ui.umbOn, dia: ui.umbDiaCm / 100, tilt: ui.umbTilt },
     pickupK: ui.pickupK, shedN: ui.shedN, parcel: QUALITY[ui.quality].parcel * parcelScale,
   };
 }
@@ -65,6 +75,13 @@ export const SCHEMA = [
     { k: 'depthMm', type: 'range', label: '水深', min: 0.5, max: 40, step: 0.5, unit: 'mm' },
     { k: 'endless', type: 'toggle', label: '连续积水路面（读数按每公里算）' },
     { k: 'puddleLen', type: 'range', label: '水泊长度', min: 1, max: 15, step: 0.5, unit: 'm', show: s => !s.endless },
+  ] },
+  { title: '雨和伞', open: true, items: [
+    { k: 'rainOn', type: 'toggle', label: '下雨' },
+    { k: 'rainRate', type: 'range', label: '雨强', min: 0.5, max: 60, step: 0.5, unit: 'mm/h', show: s => s.rainOn, hint: '大致：小雨 2.5 以下，中雨 2.5–8，大雨 8–16，暴雨 16 以上' },
+    { k: 'umbOn', type: 'toggle', label: '骑行者打伞' },
+    { k: 'umbDiaCm', type: 'range', label: '伞面直径', min: 80, max: 140, step: 5, unit: 'cm', show: s => s.umbOn },
+    { k: 'umbTilt', type: 'range', label: '伞向前倾', min: 0, max: 45, step: 1, unit: '°', show: s => s.umbOn, hint: '骑得越快，雨越是从前面斜着打过来，伞要往前倾才挡得住' },
   ] },
   { title: '挡泥板', open: true, items: [
     { k: 'fender', type: 'select', label: '预设', options: opts(FENDER_PRESETS), preset: applyFenderPreset },
@@ -84,7 +101,10 @@ export const SCHEMA = [
     { k: 'wheelDiaCm', type: 'range', label: '轮胎外径', min: 40, max: 76, step: 1, unit: 'cm' },
     { k: 'tireWmm', type: 'range', label: '胎宽', min: 23, max: 65, step: 1, unit: 'mm' },
     { k: 'tread', type: 'select', label: '胎纹', options: opts(TREADS) },
+    { k: 'posture', type: 'select', label: '骑姿预设', options: opts(POSTURES), preset: applyPosture },
     { k: 'lean', type: 'range', label: '上身角度', min: 25, max: 85, step: 1, unit: '°', hint: '与水平面的夹角：小是趴低，大是坐直' },
+    { k: 'headUp', type: 'range', label: '抬头', min: 0, max: 45, step: 1, unit: '°', hint: '脖子比上身多抬起的角度' },
+    { k: 'stand', type: 'toggle', label: '离座站立（摇车）' },
     { k: 'cadence', type: 'range', label: '踏频', min: 0, max: 110, step: 5, unit: '转/分' },
   ] },
   { title: '风', items: [

@@ -11,6 +11,8 @@ export const CAP_LEN = Math.sqrt(SIGMA / (RHO_W * G)); // 毛细长度，约 2.7
 export const CAL = {
   shedN: 4,          // 水膜扰动增长到 e^N 倍才开始脱离（校准量，页面里可调）
   filmSigma: 0.4,    // 胎面水膜厚薄不均的程度（对数正态 σ）
+  dripD: 4e-3,       // 伞沿滴下的水滴直径 m
+  dripBias: 12,      // 伞面倾斜时水往低处汇集的集中程度（乘以倾角的正弦）
   bowShare: 0.5,     // 被挤开的水里走车头波的比例（其余走侧波）
   bowZeta: 0.2,      // 车头波相对车身的速度占车速的比例
   dropK: 2.0,        // 水滴体积中位直径系数

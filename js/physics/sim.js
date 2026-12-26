@@ -2,21 +2,23 @@
 import { G, CAL } from './constants.js';
 import {
   makeRng, pickupParts, grooveDrainAngle, wettedWidth, contactWidth, outwardAccel, growthRate,
-  dropMMD, sampleDiameter, dragK, splashAirFraction,
+  dropMMD, sampleDiameter, dragK, splashAirFraction, sampleRainDiameter, terminalVelocityFast,
 } from './model.js';
 import {
-  frameCapsules, riderCapsules, pedestrianCapsules, fenderShells, capsuleFrame, bikeLayout,
+  frameCapsules, riderCapsules, pedestrianCapsules, fenderShells, capsuleFrame, bikeLayout, umbrellaPose,
   RIDER_LEG_START, BIN_U, BIN_V,
 } from './geometry.js';
 
 export const CATS = ['face', 'back', 'chest', 'butt', 'arm', 'thigh', 'shin', 'foot',
-  'frame', 'fender', 'ground', 'follower', 'pedestrian'];
+  'frame', 'fender', 'ground', 'follower', 'pedestrian', 'umbrella'];
 export const CAT_NAMES = {
   face: '头脸', back: '后背', chest: '胸腹', butt: '臀部', arm: '手臂', thigh: '大腿', shin: '小腿', foot: '脚',
-  frame: '车架', fender: '挡泥板拦下', ground: '落回地面', follower: '后车骑行者', pedestrian: '路边行人',
+  frame: '车架', fender: '挡泥板拦下', ground: '落回地面', follower: '后车骑行者', pedestrian: '路边行人', umbrella: '伞面接住',
 };
 export const RIDER_CATS = ['face', 'back', 'chest', 'butt', 'arm', 'thigh', 'shin', 'foot'];
-export const SRC_NAMES = ['后轮甩出', '前轮甩出', '两侧水花'];
+export const SRC_NAMES = ['后轮甩出', '前轮甩出', '两侧水花', '雨', '伞沿滴水'];
+const NSRC = 5, SRC_RAIN = 3, SRC_DRIP = 4;
+const RAIN_H = 2.4;   // 雨滴生成的高度 m（高于伞顶）
 const NC = CATS.length;
 const CI = Object.fromEntries(CATS.map((c, i) => [c, i]));
 const PART_CAT = { head: CI.face, butt: CI.butt, arm: CI.arm, thigh: CI.thigh, shin: CI.shin, foot: CI.foot, frame: CI.frame };
@@ -25,6 +27,7 @@ const NSEG = 180;
 // 尾流参数：按风洞里骑行者假人身后的实测速度拟合（Terra 2020；Crouch 等 2014；Jux 等 2018）。
 // 下背后方 0.3 m 处气流只剩来流的约 0.35，0.8–1.0 m 处约 0.5–0.6；背后有约 0.17 倍车速的下洗。
 export const WAKE = { phi0: 0.8, len: 1.6, sigZ: 0.25, down: 0.17 };
+const WAKE_Z = 1 / (2 * WAKE.sigZ * WAKE.sigZ), WAKE_S = 1 / WAKE.len;
 
 export function defaultConfig() {
   return {
@@ -35,12 +38,16 @@ export function defaultConfig() {
     R: 0.34, wheelbase: 1.0, tireW: 0.028, voidDepth: 0, voidRatio: 0,
     lean: 42,               // 上身与水平面夹角，度
     cadence: 80,            // 踏频 rpm
+    headUp: 25,             // 脖子比上身多抬起的角度，度
+    stand: false,           // 离座站立
     fenderRear: { on: false, th0: 75, th1: 250, gap: 0.015, width: 0.045 },
     fenderFront: { on: false, th0: 70, th1: 215, gap: 0.015, width: 0.045 },
     windHead: 0, windCross: 0,
     wake: true,             // 骑行者尾流（经验模型）
     follower: { on: false, gap: 2 },
     pedestrian: { on: false, side: 1.2 },
+    rain: { on: false, rate: 10 },                  // 雨强 mm/h
+    umbrella: { on: false, dia: 1.05, tilt: 15 },   // 伞面直径 m、向前倾斜的角度
     pickupK: 1,             // 带水量系数
     shedN: CAL.shedN,       // 水膜扰动增长到 e^N 倍才开始脱离
     parcel: 5e-9,           // 每个粒子代表的水量 m³（0.005 mL）
@@ -101,11 +108,13 @@ export class Sim {
       amp: new Float32Array(NSEG), thr: new Float32Array(NSEG).fill(1e9), hf: new Float32Array(NSEG).fill(1),
     }));
     this.splashPend = [0, 0];
+    this.rainAcc = 0; this.umbPend = 0;
     this.stats = {
       pickTread: 0, treadEmit: 0, splashEmit: 0, toRoad: 0, dropped: 0, followerFace: 0,
-      dep: new Float64Array(NC), depSrc: new Float64Array(3 * NC), emitSrc: new Float64Array(3),
+      dep: new Float64Array(NC), depSrc: new Float64Array(NSRC * NC), emitSrc: new Float64Array(NSRC),
     };
     this._buildGroups();
+    this._rainSetup();
   }
 
   _buildGroups() {
@@ -118,11 +127,13 @@ export class Sim {
     this.wakeBox = { hipX: lay.hip[0], barX: lay.bar[0], top: lay.hip[1] + 0.5 * Math.sin(c.lean * Math.PI / 180) + 0.2 };
     const riderCaps = riderCapsules(c, this.crank), frame = frameCapsules(c);
     this.main = mk([...riderCaps, ...frame], fenderShells(c), { nRider: riderCaps.length });
+    // 伞：一个圆盘（车身坐标），位置由举伞的手决定，法线向前倾 tilt 度
+    this.umb = umbrellaPose(c);
     this.groups = [this.main];
     this.follower = null; this.ped = null;
     if (c.follower.on) {
       this.followerOffset = -(c.follower.gap + c.wheelbase + 2 * c.R);
-      this.follower = mk([...riderCapsules(c, 2.2), ...frameCapsules(c)], [], { cat: CI.follower });
+      this.follower = mk([...riderCapsules({ ...c, umbrella: null }, 2.2), ...frameCapsules(c)], [], { cat: CI.follower }); // 后车不打伞
       this.groups.push(this.follower);
     }
     if (c.pedestrian.on && !c.endless) {
@@ -161,7 +172,7 @@ export class Sim {
       }
     }
     const ux = vx - wx, uy = vy - wy, uz = vz - wz;
-    const k = dragK(Math.hypot(ux, uy, uz), this.pd[i]);
+    const k = dragK(Math.sqrt(ux * ux + uy * uy + uz * uz), this.pd[i]);
     if (k * dt < 1e-6) {
       this.px[i] = x0 + vx * dt; this.py[i] = y0 + vy * dt - 0.5 * G * dt * dt; this.pz[i] = z0 + vz * dt;
       this.vy[i] = vy - G * dt;
@@ -180,8 +191,7 @@ export class Sim {
     const b = this.wakeBox;
     const s = b.hipX - xr;
     if (s < 0 || s > 4 || z > 0.7 || z < -0.7 || y > b.top + 0.25) return 0;
-    let f = WAKE.phi0 * Math.exp(-z * z / (2 * WAKE.sigZ * WAKE.sigZ));
-    f *= Math.exp(-s / WAKE.len);
+    let f = WAKE.phi0 * Math.exp(-z * z * WAKE_Z - s * WAKE_S);
     if (y > b.top) f *= 1 - (y - b.top) / 0.25;
     else if (y < 0.45) f *= Math.max(0, (y - 0.2) / 0.25);
     return f;
@@ -191,6 +201,20 @@ export class Sim {
     const x1 = this.px[i], y1 = this.py[i], z1 = this.pz[i];
     let best = 2, bestCat = -1, bestCap = null, bestIu = 0, bestIv = 0, bestGroup = null;
     if (y1 <= 0) { best = y0 > 0 ? y0 / (y0 - y1) : 0; bestCat = CI.ground; }
+    const U = this.umb;
+    if (U && (y0 > y1 ? y0 : y1) > U.cy - U.r) {
+      // 线段穿过伞面所在的平面，且交点在圆盘内
+      const g = this.main;
+      const ax = x0 - (g.baseX + g.vx * tA) - U.cx, bx = x1 - (g.baseX + g.vx * tB) - U.cx;
+      const s0 = ax * U.nx + (y0 - U.cy) * U.ny, s1 = bx * U.nx + (y1 - U.cy) * U.ny;
+      if (s0 * s1 < 0) {
+        const sh = s0 / (s0 - s1);
+        if (sh < best) {
+          const hx = ax + (bx - ax) * sh, hy = y0 - U.cy + (y1 - y0) * sh, hz = z0 + (z1 - z0) * sh - U.cz;
+          if (hx * hx + hy * hy + hz * hz <= U.r * U.r) { best = sh; bestCat = CI.umbrella; }
+        }
+      }
+    }
     for (let gi = 0; gi < this.groups.length; gi++) {
       const g = this.groups[gi];
       const q0x = x0 - (g.baseX + g.vx * tA), q1x = x1 - (g.baseX + g.vx * tB);
@@ -267,6 +291,7 @@ export class Sim {
     if (bestCat >= 0 && deposit) {
       const vol = this.pvol[i], st = this.stats;
       st.dep[bestCat] += vol; st.depSrc[this.psrc[i] * NC + bestCat] += vol;
+      if (bestCat === CI.umbrella) this.umbPend += vol;
       if (bestCap) {
         bestCap.bins[bestIu * BIN_V + bestIv] += vol;
         if (bestGroup === this.follower && bestCap.part === 'head') st.followerFace += vol;
@@ -395,6 +420,8 @@ export class Sim {
       if (this._advance(i, dt, 0, true) >= 0) this._remove(i);
     }
     for (let wi = 0; wi < 2; wi++) this._wheelStep(this.wheels[wi], wi, dt);
+    if (c.rain.on) this._rainStep(dt);
+    if (this.umb) this._dripStep(dt);
     if (this.depthAt(this.x) > 0) this.wetDist += c.speed * dt;
     this.x += c.speed * dt; this.t += dt;
     if (c.endless) {
@@ -436,6 +463,54 @@ export class Sim {
     return { pts, cat };
   }
 
+  // ---- 雨 ----
+  // 只在能落到车和人附近的范围里生成雨滴：按落地点（车身坐标）均匀取，再沿雨滴的来路退回到生成高度。
+  // 雨滴以终端速度下落并随风平移；单位地面面积上的水量通量就是雨强，与风无关。
+  _rainSetup() {
+    const c = this.cfg;
+    if (!c.rain.on) return;
+    const T = RAIN_H / terminalVelocityFast(0.7e-3);             // 较小雨滴的下落时间，用来定范围
+    const vrel = c.speed + c.windHead, cw = Math.abs(c.windCross) * T;
+    const back = this.follower ? this.followerOffset - 0.8 : -0.8;
+    this.rainBox = {
+      x0: back - Math.max(0, vrel) * T, x1: c.wheelbase + 0.9 + Math.max(0, -vrel) * T,
+      z0: -0.8 - cw, z1: Math.max(0.8, this.ped ? c.pedestrian.side + 0.6 : 0) + cw,
+    };
+    const b = this.rainBox;
+    this.rainFlux = c.rain.rate / 3.6e6 * (b.x1 - b.x0) * (b.z1 - b.z0);   // m³/s
+    this.rainParcel = Math.fround(c.parcel * Math.max(1, c.rain.rate / 10)); // 粒子水量按单精度存，这里先取整，账才对得上
+    // 开场时空中应该已经有雨：补上最近 0.8 秒内生成的雨滴
+    const n = Math.round(this.rainFlux * 0.8 / this.rainParcel);
+    for (let k = 0; k < n; k++) { const age = this.rnd() * 0.8; this._rainDrop(-age, age); }
+  }
+  _rainDrop(tau, dtLeft) {
+    const c = this.cfg, b = this.rainBox, rnd = this.rnd;
+    const d = sampleRainDiameter(c.rain.rate, rnd), vt = terminalVelocityFast(d), T = RAIN_H / vt;
+    const u = b.x0 + (b.x1 - b.x0) * rnd(), zt = b.z0 + (b.z1 - b.z0) * rnd();
+    const wx = -c.windHead, wz = c.windCross;
+    this._spawn(this.x + c.speed * (tau + T) + u - wx * T, RAIN_H, zt - wz * T, wx, -vt, wz, d, this.rainParcel, SRC_RAIN, dtLeft, tau);
+  }
+  _rainStep(dt) {
+    this.rainAcc += this.rainFlux * dt;
+    const n = Math.floor(this.rainAcc / this.rainParcel);
+    this.rainAcc -= n * this.rainParcel;
+    for (let k = 0; k < n; k++) { const tau = this.rnd() * dt; this._rainDrop(tau, dt - tau); }
+  }
+  // 伞面接住的水从伞沿滴下。伞向前倾时水往低的一侧（前沿）汇集；平放时四周均匀。
+  _dripStep(dt) {
+    const c = this.cfg, U = this.umb, rnd = this.rnd;
+    const vol = Math.fround(Math.PI / 6 * CAL.dripD ** 3), kap = CAL.dripBias * U.nx;
+    while (this.umbPend >= vol) {
+      this.umbPend -= vol;
+      let phi;
+      do { phi = TWO_PI * rnd(); } while (rnd() > Math.exp(kap * (Math.cos(phi) - 1)));
+      // 伞面内的两个方向：e1 = (ny, −nx, 0) 指向前下方，e2 = z
+      const rr = U.r + 0.005, tau = rnd() * dt;
+      this._spawn(this.x + c.speed * tau + U.cx + rr * Math.cos(phi) * U.ny, U.cy - rr * Math.cos(phi) * U.nx - 0.01, U.cz + rr * Math.sin(phi),
+        c.speed, 0, 0, CAL.dripD, vol, SRC_DRIP, dt - tau, tau);
+    }
+  }
+
   airborneVol() { let s = 0; for (let i = 0; i < this.n; i++) s += this.pvol[i]; return s; }
   tireVol() {
     let s = 0;
@@ -448,10 +523,11 @@ export class Sim {
     const st = this.stats, ML = 1e6, out = { cats: {}, bySrc: {} };
     for (let i = 0; i < NC; i++) {
       out.cats[CATS[i]] = st.dep[i] * ML;
-      out.bySrc[CATS[i]] = [0, 1, 2].map(s => st.depSrc[s * NC + i] * ML);
+      out.bySrc[CATS[i]] = [0, 1, 2, 3, 4].map(s => st.depSrc[s * NC + i] * ML);
     }
     out.rider = RIDER_CATS.reduce((s, k) => s + out.cats[k], 0);
     out.treadEmit = st.treadEmit * ML; out.splashEmit = st.splashEmit * ML;
+    out.rainEmit = st.emitSrc[SRC_RAIN] * ML; out.dripEmit = st.emitSrc[SRC_DRIP] * ML;
     out.pickTread = st.pickTread * ML;
     out.airborne = this.airborneVol() * ML;
     out.fenderPct = st.treadEmit > 0 ? 100 * st.dep[CI.fender] / st.treadEmit : 0;

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { G } from '../js/physics/constants.js';
-import { terminalVelocity, dragOutFilm, shedProfile, filmPickup, pickupParts, grooveDrainAngle, wettedWidth, withdrawSpeed } from '../js/physics/model.js';
+import { makeRng, sampleRainDiameter, rainLambda, terminalVelocity, dragOutFilm, shedProfile, filmPickup, pickupParts, grooveDrainAngle, wettedWidth, withdrawSpeed } from '../js/physics/model.js';
 import { Sim, runToEnd, CATS } from '../js/physics/sim.js';
 import { FENDER_PRESETS } from '../js/physics/geometry.js';
 
@@ -108,7 +108,8 @@ function balance(sim) {
   const st = sim.stats;
   const dep = st.dep.reduce((a, b) => a + b, 0);
   const lhs1 = st.pickTread, rhs1 = sim.tireVol() + st.treadEmit + st.toRoad;
-  const lhs2 = st.treadEmit + st.splashEmit, rhs2 = sim.airborneVol() + dep + st.dropped;
+  // 伞面接住的水记为一次落点，滴下来时又算一次发射，两边都计入，等式仍成立
+  const lhs2 = st.emitSrc.reduce((a, b) => a + b, 0), rhs2 = sim.airborneVol() + dep + st.dropped;
   return { e1: Math.abs(lhs1 - rhs1) / (lhs1 || 1), e2: Math.abs(lhs2 - rhs2) / (lhs2 || 1) };
 }
 
@@ -160,3 +161,30 @@ function fmt(s) {
   for (const k of CATS) if (s.cats[k] > 0.005) o[k] = +s.cats[k].toFixed(2);
   return JSON.stringify({ 带起: +s.treadEmit.toFixed(1), 水花: +s.splashEmit.toFixed(0), 骑行者: +s.rider.toFixed(2), 拦截比例: +s.fenderPct.toFixed(0), ...o });
 }
+
+test('雨：粒径分布、落到地面的通量、守恒', () => {
+  // Marshall–Palmer：按体积抽样的中位直径 ≈ 3.67/Λ
+  const rnd = makeRng(3), ds = [];
+  for (let i = 0; i < 20000; i++) ds.push(sampleRainDiameter(10, rnd));
+  ds.sort((a, b) => a - b);
+  close(ds[10000] * 1e3, 3.67 / rainLambda(10), 0.05, '10 mm/h 的体积中位直径 mm');
+  assert.ok(sampleRainDiameter(1, makeRng(1)) > 0 && rainLambda(1) > rainLambda(50), '雨越大雨滴越大');
+  // 生成量 = 雨强 × 范围面积 × 时间
+  const sim = new Sim({ depth: 0, rain: { on: true, rate: 20 }, umbrella: { on: true, dia: 1.05, tilt: 15 }, follower: { on: true, gap: 1.5 } });
+  const b = sim.rainBox, pre = sim.stats.emitSrc[3];
+  for (let k = 0; k < 480; k++) sim.step(1 / 120);
+  close((sim.stats.emitSrc[3] - pre) / sim.t, 20 / 3.6e6 * (b.x1 - b.x0) * (b.z1 - b.z0), 0.01, '雨的体积流量');
+  assert.ok(balance(sim).e2 < 1e-9, '下雨加打伞时水量守恒');
+  // 伞面接住的 = 滴下去的 + 还挂在伞上的
+  close(sim.stats.dep[CATS.indexOf('umbrella')], sim.stats.emitSrc[4] + sim.umbPend, 1e-9, '伞面水量');
+});
+
+test('雨：车速越快身前淋得越多；打伞后头和后背基本不淋', () => {
+  const run = (c) => { const sim = new Sim({ depth: 0, endless: true, rain: { on: true, rate: 20 }, ...c }); while (sim.t < 6) sim.step(1 / 120); return sim.summary().cats; };
+  const slow = run({ speed: 8 / 3.6 }), fast = run({ speed: 30 / 3.6 });
+  assert.ok(fast.chest + fast.face > 2 * (slow.chest + slow.face), `身前 ${slow.chest + slow.face} → ${fast.chest + fast.face}`);
+  const open = run({ speed: 8 / 3.6 }), umb = run({ speed: 8 / 3.6, umbrella: { on: true, dia: 1.05, tilt: 10 } });
+  assert.ok(open.face + open.back > 1, `不打伞时头和后背 ${open.face + open.back}`);
+  assert.ok(umb.face + umb.back < 0.1 * (open.face + open.back), `打伞后头和后背 ${umb.face + umb.back}`);
+  assert.ok(umb.umbrella > 5, `伞面接住 ${umb.umbrella}`);
+});

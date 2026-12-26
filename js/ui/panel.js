@@ -11,7 +11,7 @@ export { el };
 
 const fmt = (v, step) => (step < 0.1 ? v.toFixed(2) : step < 1 ? v.toFixed(1) : String(Math.round(v)));
 
-export function buildPanel(root, schema, getState, onChange) {
+export function buildPanel(root, schema, getState, onChange, getDefault) {
   const rows = [];
   root.textContent = '';
   for (const group of schema) {
@@ -24,6 +24,10 @@ export function buildPanel(root, schema, getState, onChange) {
         out = el('output');
         wrap = el('div', { class: 'field' }, el('div', { class: 'field-head' }, el('span', { text: it.label }), out), input);
         if (it.hint) wrap.append(el('small', { text: it.hint }));
+        if (getDefault) {
+          out.title = '双击恢复默认值'; out.style.cursor = 'pointer';
+          out.addEventListener('dblclick', () => { getState()[it.k] = getDefault()[it.k]; refresh(); onChange(it.k, true); });
+        }
         input.addEventListener('input', () => { const s = getState(); s[it.k] = parseFloat(input.value); out.textContent = `${fmt(s[it.k], it.step)} ${it.unit}`; onChange(it.k, false); });
         input.addEventListener('change', () => onChange(it.k, true));
       } else if (it.type === 'toggle') {

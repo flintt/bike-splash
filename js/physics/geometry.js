@@ -36,6 +36,13 @@ export function bikeLayout(cfg) {
   const u = Math.min(1, Math.max(0, (cfg.lean - 35) / 40)); // 0 趴低，1 直立
   const bar = [headTop[0] + 0.07 - 0.12 * u, headTop[1] + 0.06 + 0.18 * u];
   const hip = [saddle[0] + 0.02, SADDLE_Y + 0.06];
+  // 手臂够不到车把时（比如离座站立、坐得很直），把车把往肩膀方向收到够得着的位置
+  {
+    const la = cfg.lean * DEG, hx0 = hip[0] + (cfg.stand ? 0.07 : 0), hy0 = hip[1] + (cfg.stand ? 0.11 : 0);
+    const sx = hx0 + 0.5 * Math.cos(la) - 0.01, sy = hy0 + 0.5 * Math.sin(la) - 0.03;
+    const dx = bar[0] - sx, dy = bar[1] + 0.035 - sy, d = Math.hypot(dx, dy), reach = 0.555;
+    if (d > reach) { bar[0] = sx + dx * reach / d; bar[1] = sy + dy * reach / d - 0.035; }
+  }
   return { R, L, bb: [bbX, bbY], saddle, cluster, crown, headTop, bar, hip, hubs: [[0, R], [L, R]] };
 }
 
@@ -59,27 +66,56 @@ export function frameCapsules(cfg) {
   return c;
 }
 
-// 骑行者（胶囊体，顺序固定；腿随曲柄角变化）。crank：右脚曲柄角，弧度。
+// 骑姿的关键点：髋、肩、上身方向。离座站立时髋抬高前移，离开坐垫。
+export function riderPose(cfg) {
+  const g = bikeLayout(cfg), a = cfg.lean * DEG, dir = [Math.cos(a), Math.sin(a)];
+  const hip = cfg.stand ? [g.hip[0] + 0.07, g.hip[1] + 0.11] : g.hip;
+  const sh = [hip[0] + 0.5 * dir[0], hip[1] + 0.5 * dir[1]];
+  // 头：脖子的方向比上身更竖，抬头角度可调
+  const na = Math.min(95, cfg.lean + (cfg.headUp ?? 25)) * DEG, neck = [Math.cos(na), Math.sin(na)];
+  return { g, dir, hip, sh, neck, head: [sh[0] + 0.19 * neck[0] + 0.02, sh[1] + 0.19 * neck[1]] };
+}
+
+// 伞：伞面圆心在头的前上方、略偏向举伞的右手一侧；伞柄垂直于伞面，手握在伞面下方 0.48 m 处。
+// 返回 null 表示没打伞。nx、ny 是伞面法线（向前倾 tilt 度）。
+const UMB_SHAFT = 0.48;
+export function umbrellaPose(cfg) {
+  const u = cfg.umbrella;
+  if (!u || !u.on) return null;
+  const { head } = riderPose(cfg), tl = u.tilt * DEG, nx = Math.sin(tl), ny = Math.cos(tl);
+  const cx = head[0] + 0.20 + 0.25 * nx, cy = head[1] + 0.36 - 0.10 * nx, cz = 0.14;
+  return { hand: [cx - nx * UMB_SHAFT, cy - ny * UMB_SHAFT, cz], shaft: UMB_SHAFT, cx, cy, cz, r: u.dia / 2, nx, ny };
+}
+
+// 骑行者（胶囊体，顺序固定，见 RIDER_IDX；腿随曲柄角变化）。crank：右脚曲柄角，弧度。
 // taper 只影响外观：胶囊体两端的粗细比例（碰撞仍用半径 r）。
+export const RIDER_IDX = { head: 3, armR: 5, foreR: 6, armL: 7, foreL: 8, legStart: 9 };
 export function riderCapsules(cfg, crank = 0.6) {
-  const g = bikeLayout(cfg), a = cfg.lean * DEG;
-  const dir = [Math.cos(a), Math.sin(a)];
-  const hip = g.hip, sh = [hip[0] + 0.5 * dir[0], hip[1] + 0.5 * dir[1]];
+  const { g, dir, hip, sh, neck, head: hc } = riderPose(cfg);
   const c = [];
   const T = (cp, k0, k1) => { cp.taper = [k0, k1]; return cp; };
-  c.push(T(cap('torso', [hip[0] + 0.05 * dir[0], hip[1] + 0.05 * dir[1], 0], [sh[0] - 0.02 * dir[0], sh[1] - 0.02 * dir[1], 0], 0.105, 1.6), 0.88, 1.08));
+  // 躯干分两段，趴得越低背越拱
+  const arch = 0.035 * Math.min(1, Math.max(0, (70 - cfg.lean) / 40));
+  const mid = [hip[0] + 0.27 * dir[0] - arch * dir[1], hip[1] + 0.27 * dir[1] + arch * dir[0]];
+  c.push(T(cap('torso', [mid[0], mid[1], 0], [sh[0] - 0.03 * dir[0], sh[1] - 0.03 * dir[1], 0], 0.105, 1.75), 0.93, 1.06)); // 胸
+  c.push(T(cap('torso', [hip[0] + 0.05 * dir[0], hip[1] + 0.05 * dir[1], 0], [mid[0], mid[1], 0], 0.098, 1.5), 1.0, 0.97));   // 腰腹
   c.push(cap('butt', [hip[0] - 0.02, hip[1] - 0.01, 0], [hip[0] + 0.04, hip[1], 0], 0.105, 1.5));
-  // 头略微抬起看前方
-  let nx = 0.45 * dir[0] + 0.11, ny = 0.45 * dir[1] + 0.75;
-  const nl = Math.hypot(nx, ny); nx /= nl; ny /= nl;
-  const hc = [sh[0] + 0.19 * nx + 0.02, sh[1] + 0.19 * ny];
+  const nx = neck[0], ny = neck[1];
   c.push(cap('head', [hc[0] - 0.012, hc[1], 0], [hc[0] + 0.012, hc[1], 0], 0.095));
   c.push(cap('head', [sh[0] + 0.03 * nx, sh[1] + 0.03 * ny, 0], [sh[0] + 0.11 * nx + 0.01, sh[1] + 0.11 * ny, 0], 0.048)); // 脖子
+  // 手臂：两手扶把；打伞时右手举伞
+  const umb = umbrellaPose(cfg);
   for (const s of [1, -1]) {
-    const S = [sh[0] - 0.01, sh[1] - 0.03], H = [g.bar[0], g.bar[1] + 0.035];
-    const E = ik2(S, H, 0.30, 0.28, -1);
-    c.push(T(cap('arm', [S[0], S[1], 0.19 * s], [E[0], E[1], 0.215 * s], 0.042), 1.12, 0.88));
-    c.push(T(cap('arm', [E[0], E[1], 0.215 * s], [H[0], H[1], 0.2 * s], 0.034), 1.1, 0.82));
+    const S = [sh[0] - 0.01, sh[1] - 0.03];
+    if (s === 1 && umb) {
+      const H = umb.hand, E = ik2(S, H, 0.30, 0.28, -1);
+      c.push(T(cap('arm', [S[0], S[1], 0.19], [E[0], E[1], 0.21], 0.042), 1.12, 0.88));
+      c.push(T(cap('arm', [E[0], E[1], 0.21], [H[0], H[1], H[2]], 0.034), 1.1, 0.82));
+    } else {
+      const H = [g.bar[0], g.bar[1] + 0.035], E = ik2(S, H, 0.30, 0.28, -1);
+      c.push(T(cap('arm', [S[0], S[1], 0.19 * s], [E[0], E[1], 0.215 * s], 0.042), 1.12, 0.88));
+      c.push(T(cap('arm', [E[0], E[1], 0.215 * s], [H[0], H[1], 0.2 * s], 0.034), 1.1, 0.82));
+    }
   }
   for (const s of [1, -1]) {
     const ps = crank + (s < 0 ? Math.PI : 0);
@@ -92,17 +128,32 @@ export function riderCapsules(cfg, crank = 0.6) {
   }
   return c;
 }
-export const RIDER_LEG_START = 8; // riderCapsules 里腿部胶囊体的起始下标（之后 6 个）
+export const RIDER_LEG_START = RIDER_IDX.legStart; // 腿部胶囊体的起始下标（之后 6 个）
 export const CRANK_LEN = CRANK;
 
-// 路边行人（站在原点）。
+// 骑姿预设：上身角度和抬头角度
+export const POSTURES = {
+  aero:    { name: '趴低',   lean: 30, headUp: 38 },
+  sport:   { name: '运动',   lean: 42, headUp: 25 },
+  city:    { name: '通勤',   lean: 60, headUp: 18 },
+  upright: { name: '坐直',   lean: 75, headUp: 10 },
+  custom:  { name: '自定义' },
+};
+
+// 路边行人（站在原点，面朝车道）。look 只影响外观的底色。
 export function pedestrianCapsules() {
-  return [
-    cap('ped', [0, 0.1, -0.09], [0, 0.85, -0.09], 0.07),
-    cap('ped', [0, 0.1, 0.09], [0, 0.85, 0.09], 0.07),
-    cap('ped', [0, 0.98, 0], [0, 1.38, 0], 0.15),
-    cap('ped', [0, 1.58, 0], [0, 1.62, 0], 0.1),
-  ];
+  const L = (cp, look, k0 = 1, k1 = 1) => { cp.look = look; cp.taper = [k0, k1]; return cp; };
+  const c = [];
+  for (const s of [1, -1]) {
+    c.push(L(cap('ped', [0, 0.5, 0.09 * s], [0, 0.88, 0.09 * s], 0.075), 'butt', 0.82, 1.15));   // 大腿
+    c.push(L(cap('ped', [0, 0.1, 0.09 * s], [0, 0.47, 0.09 * s], 0.055), 'butt', 0.8, 1.15));    // 小腿
+    c.push(L(cap('ped', [-0.03, 0.045, 0.09 * s], [0.12, 0.04, 0.09 * s], 0.045), 'foot'));       // 脚
+    c.push(L(cap('ped', [0, 1.36, 0.2 * s], [0.02, 0.84, 0.22 * s], 0.042), 'arm', 1.15, 0.85)); // 手臂
+  }
+  c.push(L(cap('ped', [0, 1.0, 0], [0, 1.36, 0], 0.125, 1.45), 'torso', 0.9, 1.05)); // 躯干
+  c.push(L(cap('ped', [0, 1.5, 0], [0, 1.55, 0], 0.048), 'head'));                   // 脖子
+  c.push(L(cap('ped', [0.005, 1.64, 0], [0.015, 1.66, 0], 0.095), 'head'));          // 头
+  return c;
 }
 
 // 挡泥板：绕轮轴的一段圆柱面。角度 θ 的约定见 docs/plan.md。

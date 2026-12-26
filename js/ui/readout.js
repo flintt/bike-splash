@@ -10,7 +10,7 @@ export function scaled(sum, endless) {
   const k = endless ? (sum.wetDist > 1 ? 1000 / sum.wetDist : 0) : 1;
   const cats = {}; for (const c in sum.cats) cats[c] = sum.cats[c] * k;
   return { ...sum, cats, rider: sum.rider * k, treadEmit: sum.treadEmit * k, splashEmit: sum.splashEmit * k,
-    pickTread: sum.pickTread * k, bySrc: Object.fromEntries(Object.entries(sum.bySrc).map(([c, a]) => [c, a.map(x => x * k)])), unit: endless ? 'mL/km' : 'mL' };
+    pickTread: sum.pickTread * k, rainOnRider: RIDER_CATS.reduce((a, c) => a + sum.bySrc[c][3] + sum.bySrc[c][4], 0) * k, bySrc: Object.fromEntries(Object.entries(sum.bySrc).map(([c, a]) => [c, a.map(x => x * k)])), unit: endless ? 'mL/km' : 'mL' };
 }
 
 function barRow(name, vals, max) {
@@ -38,6 +38,7 @@ export function renderReadout(root, sums, flags) {
   const others = ['frame', 'fender', 'ground'];
   if (flags.follower) others.push('follower');
   if (flags.pedestrian) others.push('pedestrian');
+  if (flags.umbrella) others.push('umbrella');
   section('其他去向', others);
 
   root.append(el('div', { class: 'ro-sec', text: '汇总' }));
@@ -45,7 +46,8 @@ export function renderReadout(root, sums, flags) {
   const pair = (f) => sums.map(f).join(' | ');
   const add = (k, v) => kv.append(el('span', { text: k }), el('span', { text: v }));
   add(`骑行者身上合计（${unit}）`, pair(s => fmtMl(s.rider)));
-  add('　后轮 / 前轮 / 水花', pair(s => [0, 1, 2].map(i => fmtMl(RIDER_CATS.reduce((a, c) => a + s.bySrc[c][i], 0))).join(' / ')));
+  const srcs = flags.rain || flags.umbrella ? [0, 1, 2, 3, 4] : [0, 1, 2];
+  add(srcs.length > 3 ? '　后轮 / 前轮 / 水花 / 雨 / 伞沿滴水' : '　后轮 / 前轮 / 水花', pair(s => srcs.map(i => fmtMl(RIDER_CATS.reduce((a, c) => a + s.bySrc[c][i], 0))).join(' / ')));
   add(`胎面甩出的水（${unit}）`, pair(s => fmtMl(s.treadEmit)));
   add(`两侧挤出的水花（${unit}）`, pair(s => fmtMl(s.splashEmit)));
   add('挡泥板拦下比例', pair(s => s.fenderPct.toFixed(0) + '%'));

@@ -27,17 +27,17 @@ select { background: var(--card); border: 1px solid var(--line); border-radius: 
 .btnrow button, .btnrow select { background: #1e262fd9; backdrop-filter: blur(6px); }
 .btnrow button.on { background: var(--accent); }
 label.inline { display: inline-flex; gap: 6px; align-items: center; color: var(--ink2); }
-#viewrow { position: absolute; right: 12px; bottom: 12px; justify-content: flex-end; max-width: 60%; }
+#viewrow { position: absolute; right: 12px; bottom: 18px; justify-content: flex-end; max-width: 60%; }
 
 #hud { position: absolute; left: 12px; top: 58px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; max-width: calc(100% - 400px); }
-.tile { background: #141a21d9; border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; min-width: 96px; backdrop-filter: blur(6px); }
+.tile { pointer-events: auto; cursor: pointer; background: #141a21d9; border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; min-width: 96px; backdrop-filter: blur(6px); }
 .tile .k { color: var(--ink2); font-size: 12px; }
 .tile .v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.25; }
 .tile .v small { font-size: 12px; font-weight: 400; color: var(--ink2); margin-left: 3px; }
 .tile .v .sep { color: var(--ink2); font-weight: 400; margin: 0 4px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: 1px; }
 
-#legend { position: absolute; left: 12px; bottom: 12px; background: #141a21d9; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 4px; width: 190px; pointer-events: none; }
+#legend { position: absolute; left: 12px; bottom: 18px; background: #141a21d9; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 4px; width: 190px; pointer-events: none; }
 .legend-title { font-size: 12px; color: var(--ink2); }
 .legend-bar { height: 10px; border-radius: 3px; margin: 4px 0 2px; }
 .legend-ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink2); font-variant-numeric: tabular-nums; }
@@ -109,7 +109,24 @@ progress { width: 100%; }
   #viewrow { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; }
   .tile { padding: 4px 8px; min-width: 0; }
   .tile .v { font-size: 16px; }
-  #legend { width: 140px; left: 8px; bottom: 8px; }
-  #viewrow { right: 8px; bottom: 8px; max-width: calc(100% - 170px); }
+  #legend { width: 140px; left: 8px; bottom: 16px; }
+  #viewrow { right: 8px; bottom: 16px; max-width: calc(100% - 170px); }
   .btnrow button { padding: 5px 9px; }
 }
+
+#loading { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); color: var(--ink2); text-align: center; max-width: 80%; }
+#toast { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); background: #141a21ee; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; max-width: 86%; text-align: center; pointer-events: none; }
+
+/* 进度条：可见部分只有 4px，可点范围 14px */
+#seek { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; cursor: pointer; touch-action: none; }
+#seek::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #ffffff22; }
+#seekFill { position: absolute; left: 0; bottom: 0; height: 4px; width: 0; background: var(--accent); border-radius: 0 2px 2px 0; }
+#seek:hover::before, #seek:hover #seekFill, #seek.drag::before, #seek.drag #seekFill { height: 7px; }
+#tip { position: absolute; pointer-events: none; background: #0f141aee; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; white-space: nowrap; font-variant-numeric: tabular-nums; transform: translate(-50%, calc(-100% - 12px)); z-index: 3; }
+#tip b { font-weight: 600; }
+#sceneRow button { padding: 3px 10px; border-radius: 999px; }
+#sceneRow #btnDefaults { margin-left: auto; border-radius: 8px; }
+#app.wide { grid-template-columns: minmax(0, 1fr); }
+#app.wide #panel { display: none; }
+@media (max-width: 860px) { #app.wide { grid-template-rows: minmax(0, 1fr) auto; } }
+@media (max-width: 860px) { #toast { bottom: auto; top: 48px; } }

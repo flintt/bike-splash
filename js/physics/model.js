@@ -145,3 +145,19 @@ export function shedProfile(v, R, parts, tire, N = CAL.shedN, bins = 72) {
   }
   return { frac, residual };
 }
+
+// ---- 雨 ----
+// 雨滴粒径按 Marshall–Palmer 分布（1948）：N(D) ∝ exp(−ΛD)，Λ = 4.1·R^−0.21 mm⁻¹，R 为雨强 mm/h。
+// 这里按体积抽样（每个粒子代表等量的水），体积分布 ∝ D³·exp(−ΛD)，即形状参数为 4 的伽马分布。返回直径 m。
+export function rainLambda(rateMmH) { return 4.1 * Math.pow(Math.max(0.05, rateMmH), -0.21); }
+export function sampleRainDiameter(rateMmH, rnd) {
+  const g = -Math.log(Math.max(1e-300, rnd() * rnd() * rnd() * rnd()));
+  return Math.min(6e-3, Math.max(0.3e-3, g / rainLambda(rateMmH) * 1e-3));
+}
+// 终端速度查表（0.1 mm 一格，到 6 mm），生成雨滴时用。
+const VT_TABLE = new Float32Array(61);
+for (let i = 1; i <= 60; i++) VT_TABLE[i] = terminalVelocity(i * 1e-4);
+export function terminalVelocityFast(d) {
+  const x = Math.min(59.999, Math.max(1, d * 1e4)), i = Math.floor(x);
+  return VT_TABLE[i] + (VT_TABLE[i + 1] - VT_TABLE[i]) * (x - i);
+}

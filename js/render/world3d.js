@@ -1,6 +1,6 @@
 // 一个模拟对应的三维场景。场景以车身为参照：车在原点，路面和水滴向后移动。
 import * as THREE from 'three';
-import { BIN_U, BIN_V, bikeLayout, CRANK_LEN } from '../physics/geometry.js';
+import { BIN_U, BIN_V, bikeLayout, CRANK_LEN, RIDER_IDX } from '../physics/geometry.js';
 import { shedProfile, pickupParts, dropMMD, outwardAccel } from '../physics/model.js';
 import { CATS } from '../physics/sim.js';
 
@@ -104,7 +104,9 @@ varying float vSrc;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(size * uBoost * uScale / max(0.1, -mv.z), 1.2, 20.0);
+  // 雨滴（src = 3）画得小一些、淡一些，不抢溅水的戏
+  float rain = step(2.5, src) * step(src, 3.5);
+  gl_PointSize = clamp(size * uBoost * uScale / max(0.1, -mv.z) * (1.0 - 0.45 * rain), 1.0, 20.0);
   vSrc = src;
 }`;
 const PARTICLE_FS = `
@@ -113,8 +115,9 @@ varying float vSrc;
 void main() {
   vec2 p = gl_PointCoord - 0.5; float r = dot(p, p);
   if (r > 0.25) discard;
-  vec3 c = vSrc > 1.5 ? uSplash : uDrop;
-  gl_FragColor = vec4(c * (1.0 - r * 1.2), 0.85);
+  float rain = step(2.5, vSrc) * step(vSrc, 3.5);
+  vec3 c = rain > 0.5 ? vec3(0.78, 0.84, 0.9) : (vSrc > 1.5 && vSrc < 2.5) ? uSplash : uDrop;
+  gl_FragColor = vec4(c * (1.0 - r * 1.2), 0.85 - 0.5 * rain);
 }`;
 // 拖尾：每个水滴画一小段相对车身的运动轨迹（相当于 1/50 秒曝光），看起来是水线而不是雪球。
 const STREAK_VS = `
@@ -124,7 +127,11 @@ void main() { vA = alpha; vSrc = src; gl_Position = projectionMatrix * modelView
 const STREAK_FS = `
 uniform vec3 uDrop; uniform vec3 uSplash;
 varying float vA; varying float vSrc;
-void main() { gl_FragColor = vec4(vSrc > 1.5 ? uSplash : uDrop, vA * 0.75); }`;
+void main() {
+  float rain = step(2.5, vSrc) * step(vSrc, 3.5);
+  vec3 c = rain > 0.5 ? vec3(0.78, 0.84, 0.9) : (vSrc > 1.5 && vSrc < 2.5) ? uSplash : uDrop;
+  gl_FragColor = vec4(c, vA * (0.75 - 0.45 * rain));
+}`;
 const STREAK_T = 0.02;
 
 // 各部位干燥时的底色：上衣、短裤、皮肤、鞋。
@@ -223,6 +230,7 @@ export class World3D {
     this.bike = new THREE.Group(); this.dyn.add(this.bike);
     this.wheelsMain = this._buildBike(this.bike, sim.main, sim.main.nRider, this.frameMat, c);
     for (const s of sim.main.shells) this.bike.add(this._fenderMesh(s));
+    if (sim.umb) this._umbrella(this.bike, sim.umb);
     // 后车
     this.followerGroup = null;
     if (sim.follower) {
@@ -234,25 +242,26 @@ export class World3D {
     this.pedGroup = null;
     if (sim.ped) {
       this.pedGroup = new THREE.Group(); this.pedGroup.position.z = sim.ped.z; this.dyn.add(this.pedGroup);
-      for (const o of sim.ped.caps) this._heatMesh(this.pedGroup, o);
+      for (const o of sim.ped.caps) this._heatMesh(this.pedGroup, o, 'ped');
     }
     this._buildTraces();
     this.link(sim);
     this.updateHeat(true);
   }
 
-  _heatMesh(parent, o) {
+  _heatMesh(parent, o, who) {
     const m = new THREE.Mesh(heatCapsuleGeometry(o.r, o.len, o.src.taper), this.heatMat);
     placeOnCapsule(m, o, false);
     parent.add(m);
-    this.heats.push({ mesh: m, cap: o, dry: PART_DRY[o.part] || PALETTES.water.dry, area: Math.PI * 2 * o.r * (o.len + 2 * o.r) * Math.sqrt(o.zs) / (BIN_U * BIN_V) });
+    m.userData.heat = this.heats.length;
+    this.heats.push({ mesh: m, who, cap: o, dry: PART_DRY[o.src.look || o.part] || PALETTES.water.dry, area: Math.PI * 2 * o.r * (o.len + 2 * o.r) * Math.sqrt(o.zs) / (BIN_U * BIN_V) });
     return m;
   }
 
   _buildBike(parent, group, nRider, frameMat, c) {
     for (let i = 0; i < group.caps.length; i++) {
       const o = group.caps[i];
-      if (i < nRider) this._heatMesh(parent, o);
+      if (i < nRider) this._heatMesh(parent, o, frameMat === this.frameMat ? 'main' : 'follower');
       else {
         const m = new THREE.Mesh(new THREE.CapsuleGeometry(o.r, o.len, 3, 10), frameMat);
         placeOnCapsule(m, o, true); parent.add(m);
@@ -293,18 +302,43 @@ export class World3D {
 
   // 头盔和手（只是外观，不参与碰撞和热力图）。
   _riderExtras(parent, group, helmetMat) {
-    const head = group.caps[2], hx = head.ax + head.ux * head.len / 2, hy = head.ay + head.uy * head.len / 2;
+    const head = group.caps[RIDER_IDX.head], hx = head.ax + head.ux * head.len / 2, hy = head.ay + head.uy * head.len / 2;
     const helmet = new THREE.Mesh(new THREE.SphereGeometry(head.r * 1.13, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), helmetMat);
     helmet.scale.set(1.18, 1, 0.98); helmet.position.set(hx - 0.012, hy + 0.012, 0); helmet.rotation.z = -0.28;
     parent.add(helmet);
     const skin = new THREE.MeshStandardMaterial({ color: new THREE.Color(...PART_DRY.arm), roughness: 0.8 });
-    for (const k of [5, 7]) {
+    for (const k of [RIDER_IDX.foreR, RIDER_IDX.foreL]) {
       const f = group.caps[k];
       const hand = new THREE.Mesh(new THREE.SphereGeometry(0.04, 14, 10), skin);
       hand.scale.set(1.15, 0.8, 0.9);
       hand.position.set(f.ax + f.ux * f.len, f.ay + f.uy * f.len, (f.az + f.uz * f.len) * f.zs + f.zc);
       parent.add(hand);
     }
+    // 肩膀：上臂根部的圆球，把手臂和躯干接顺
+    const jersey = new THREE.MeshStandardMaterial({ color: new THREE.Color(...PART_DRY.torso), roughness: 0.8 });
+    for (const k of [RIDER_IDX.armR, RIDER_IDX.armL]) {
+      const a = group.caps[k];
+      const sh = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 12), jersey);
+      sh.position.set(a.ax, a.ay, a.az * a.zs + a.zc - Math.sign(a.az * a.zs + a.zc) * 0.012);
+      parent.add(sh);
+    }
+    // 头盔的帽檐
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.008, 0.13), helmetMat);
+    visor.position.set(hx + 0.105, hy + 0.035, 0); visor.rotation.z = -0.35; parent.add(visor);
+  }
+
+  // 伞：八片伞面的浅锥，底面就是碰撞用的圆盘；伞柄只是外观。
+  _umbrella(parent, U) {
+    const g = new THREE.Group(), depth = 0.28 * U.r;
+    const canopy = new THREE.Mesh(new THREE.ConeGeometry(U.r, depth, 8, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0xe2574c, roughness: 0.7, side: THREE.DoubleSide, transparent: true, opacity: 0.78, flatShading: true }));
+    canopy.position.y = depth / 2; g.add(canopy);
+    const sl = U.shaft + 0.07 + depth; // 伞尖到手下方的伞把
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, sl, 6), this.darkMat);
+    shaft.position.y = depth - sl / 2; g.add(shaft);
+    g.position.set(U.cx, U.cy, U.cz);
+    g.rotation.z = -Math.atan2(U.nx, U.ny); // 锥轴从 +y 转到法线方向（向前倾）
+    parent.add(g);
   }
 
   _fenderMesh(s) {
@@ -330,7 +364,7 @@ export class World3D {
       const th = (b + 0.5) * 5 * Math.PI / 180;
       const tr = sim.trace(wi, th, dropMMD(outwardAccel(c.speed, c.R, th)));
       const name = CATS[tr.cat];
-      const key = tr.cat < 0 ? 'other' : name === 'ground' || name === 'frame' || name === 'fender' ? name : name === 'follower' || name === 'pedestrian' ? 'other' : 'rider';
+      const key = tr.cat < 0 ? 'other' : name === 'ground' || name === 'frame' || name === 'fender' ? name : name === 'follower' || name === 'pedestrian' || name === 'umbrella' ? 'other' : 'rider';
       const rgb = TRACE_COLORS[key], a = 0.12 + 0.88 * Math.sqrt(peak > 0 ? prof.frac[b] / peak : 0);
       const p = tr.pts;
       for (let k = 0; k + 5 < p.length; k += 3) {

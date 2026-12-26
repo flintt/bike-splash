@@ -9,6 +9,17 @@
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.min.js" } }
 </script>
+<link rel="modulepreload" href="vendor/three.module.min.js">
+<link rel="modulepreload" href="vendor/OrbitControls.js">
+<link rel="modulepreload" href="js/physics/sim.js">
+<link rel="modulepreload" href="js/physics/model.js">
+<link rel="modulepreload" href="js/physics/geometry.js">
+<link rel="modulepreload" href="js/physics/constants.js">
+<link rel="modulepreload" href="js/physics/sweep.js">
+<link rel="modulepreload" href="js/render/world3d.js">
+<link rel="modulepreload" href="js/ui/config.js">
+<link rel="modulepreload" href="js/ui/panel.js">
+<link rel="modulepreload" href="js/ui/readout.js">
 </head>
 <body>
 <div id="app">
@@ -30,6 +41,7 @@
             <option value="0.05">0.05×</option>
           </select>
         </label>
+        <button id="btnWide" title="收起或展开右侧面板，给画面让出地方">收起面板</button>
       </div>
     </header>
 
@@ -47,6 +59,10 @@
       <div class="legend-ticks"><span>1</span><span>10</span><span>100</span><span>1000</span></div>
     </div>
     <div id="banner" hidden></div>
+    <div id="tip" hidden></div>
+    <div id="seek" hidden title="拖动可以前后跳转" role="slider" aria-label="进度" tabindex="0"><div id="seekFill"></div></div>
+    <div id="loading">正在加载…</div>
+    <div id="toast" hidden></div>
   </section>
 
   <div id="hud"></div>
@@ -68,6 +84,15 @@
           <button id="btnCopyAB" title="把 A 的参数复制到 B">A→B</button>
         </span>
       </div>
+      <div class="row" id="sceneRow">
+        <span class="note">场景</span>
+        <button data-scene="puddle">过水坑</button>
+        <button data-scene="wet">雨后湿路</button>
+        <button data-scene="deep">深水坑</button>
+        <button data-scene="fast">快速冲过</button>
+        <button data-scene="rain">下雨天</button>
+        <button id="btnDefaults" title="把正在编辑的这套参数全部恢复默认">恢复默认</button>
+      </div>
       <div id="paramRoot"></div>
       <details class="group" open>
         <summary>显示</summary>
@@ -77,7 +102,7 @@
         <label class="switch"><input type="checkbox" id="chkLoop" checked><span>循环播放</span></label>
         <div class="field"><div class="field-head"><span>水滴显示放大</span><output id="outBoost">3×</output></div>
           <input type="range" id="rngBoost" min="1" max="12" step="1" value="3"></div>
-        <button id="btnShot">保存结果图</button>
+        <div class="btnrow"><button id="btnShot">保存结果图</button><button id="btnShare" title="把当前参数写进链接">复制分享链接</button></div>
       </details>
     </div>
 
@@ -93,6 +118,8 @@
       <h3>怎么看</h3>
       <p>车固定在画面中间，路面向后移动。拖动旋转镜头，滚轮或双指缩放。人身上的颜色是累计落水量，读数页有各部位的毫升数。</p>
       <p>打开"理论轨迹"能看到每个甩出角度的水滴往哪飞：橙色落在骑行者身上，灰色打在车架上，绿色被挡泥板拦下，蓝色落地。线越实，那个角度甩出的水越多。</p>
+      <p>点一下人身上的部位能看那里的落水量。画面底部的细条是进度，可以拖着前后跳。数值上双击恢复默认。</p>
+      <p>键盘：空格 播放或暂停，R 重来，句号 单步，1 到 5 切换机位，F 收起或展开面板，左右方向键前后跳半秒。"复制分享链接"会把当前参数写进链接，别人打开就是同一个场景。</p>
       <h3>角度怎么量</h3>
       <p>从轮胎接地点起，沿转动方向量：0° 接地点，90° 轮子正后方，180° 顶部，270° 正前方。挡泥板的"尾端位置"越小，尾巴垂得越低。</p>
       <h3>哪些可信，哪些是估计</h3>
@@ -100,6 +127,7 @@
       <p><b>有公式和文献依据、带校准量的：</b>轮胎带起多少水（提拉水膜，按胎面离开水面的实际速度算）；胎纹沟槽里的水离地后很快甩空；水膜上的扰动要增长到一定程度才甩出，所以有车速门槛，车速越高甩得越早（"脱离阈值"是校准量）；水滴大小。</p>
       <p><b>取自文献的经验数值：</b>被挤开的水一半走车头波、一半走侧波，以及它们的方向和速度（货车轮胎溅水研究）；骑行者身后的尾流（风洞实测）。侧波正好打在踩到低处的脚上。</p>
       <p><b>我自己估的：</b>被挤开的水有多少真的飞到空中；尾流的横向宽度。</p>
+      <p><b>雨和伞：</b>雨滴按雨强对应的实际粒径分布生成，以各自的终端速度下落并随风平移；骑得越快，雨越是从前面斜着打过来。伞是一个能拦水的圆面，接住的水从伞沿滴下，伞向前倾时往前沿汇集。打伞时右手举伞、左手扶把。伞对气流的影响没有模拟；路面的积水深度也不会随雨强变化，要自己设。</p>
       <p><b>没有模拟：</b>水滴打到身上后的飞溅和流淌、飞行中的破碎、被挡泥板拦下的水再滴落、轮胎本身对水滴的遮挡。</p>
       <p>没有找到专门测自行车溅水的研究，轮胎部分的依据来自汽车和货车。出处见项目里的 docs/plan.md。</p>
       <p>所以：趋势和相对比较（装不装挡泥板、快还是慢、挡泥板该多长）可以信；毫升数是量级估计。</p>
