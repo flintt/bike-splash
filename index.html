@@ -5,21 +5,41 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>自行车过水溅水模拟</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="css/style.css">
-<script type="importmap">
-{ "imports": { "three": "./vendor/three.module.min.js" } }
+<link rel="stylesheet" href="css/style.css?v=f356d7f9c0">
+<script>
+// 启动加载器：保证所有脚本来自同一个版本（原理见 tools/stamp.mjs）。
+// BUILD 和 MODULES 由 npm run stamp 写入，不要手改。
+(function () {
+  const BUILD = 'f356d7f9c0';
+  const MODULES = ["js/main.js","js/physics/constants.js","js/physics/geometry.js","js/physics/model.js","js/physics/sim.js","js/physics/sweep.js","js/render/world3d.js","js/ui/config.js","js/ui/panel.js","js/ui/readout.js","vendor/OrbitControls.js","vendor/three.module.min.js"];
+  const q = new URLSearchParams(location.search), retry = q.get('r');
+  const store = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch (e) { return null; } };
+  const fail = (msg) => { const el = document.getElementById('loading'); if (el) el.textContent = msg; };
+  const reloadAs = (v, r) => location.replace(location.pathname + '?v=' + v + (r ? '&r=' + r : '') + location.hash);
+
+  function start(v, modules) {
+    // 用 import map 把每个脚本的地址都改成带版本号的，脚本之间互相引用时也会走这张表
+    const tag = '?v=' + v + (retry ? '&r=' + retry : ''), imports = {};
+    for (const m of modules) imports[new URL(m, document.baseURI).href] = new URL(m, document.baseURI).href + tag;
+    imports.three = new URL('vendor/three.module.min.js', document.baseURI).href + tag;
+    const map = document.createElement('script'); map.type = 'importmap'; map.textContent = JSON.stringify({ imports });
+    document.head.append(map);
+    for (const m of modules) { const l = document.createElement('link'); l.rel = 'modulepreload'; l.href = m + tag; document.head.append(l); }
+    import(new URL('js/main.js', document.baseURI).href + tag).catch((e) => {
+      console.error(e);
+      // 极少数情况下刚发布时服务器上新旧文件并存：换一个地址整页重取一次
+      if (store('bs-retry') !== v) { store('bs-retry', v); reloadAs(v, Date.now()); }
+      else fail('加载失败。请强制刷新（Ctrl+Shift+R），或过几分钟再打开。');
+    });
+  }
+
+  fetch('version.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : Promise.reject(r.status)).then((j) => {
+    // 这个 index.html 本身是旧的：带上新版本号重新取一次页面（每个版本只试一次，避免来回跳）
+    if (j.v !== BUILD && store('bs-reload') !== j.v) { store('bs-reload', j.v); reloadAs(j.v); return; }
+    start(j.v, j.modules || MODULES);
+  }).catch(() => start(BUILD, MODULES)); // 取不到版本文件（比如离线打开）就按页面自带的版本来
+})();
 </script>
-<link rel="modulepreload" href="vendor/three.module.min.js">
-<link rel="modulepreload" href="vendor/OrbitControls.js">
-<link rel="modulepreload" href="js/physics/sim.js">
-<link rel="modulepreload" href="js/physics/model.js">
-<link rel="modulepreload" href="js/physics/geometry.js">
-<link rel="modulepreload" href="js/physics/constants.js">
-<link rel="modulepreload" href="js/physics/sweep.js">
-<link rel="modulepreload" href="js/render/world3d.js">
-<link rel="modulepreload" href="js/ui/config.js">
-<link rel="modulepreload" href="js/ui/panel.js">
-<link rel="modulepreload" href="js/ui/readout.js">
 </head>
 <body>
 <div id="app">
@@ -135,6 +155,5 @@
     </div>
   </aside>
 </div>
-<script type="module" src="js/main.js"></script>
 </body>
 </html>

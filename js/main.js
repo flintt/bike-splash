@@ -467,7 +467,8 @@ $('btnShare').addEventListener('click', async () => {
 });
 
 // 调试与自动化用
-window.__app = { state, get sims() { return sims; }, get worlds() { return worlds; }, rebuild, restart, setView, touch, shareUrl, seek, pickAt };
+window.__app = { state, get sims() { return sims; }, get worlds() { return worlds; }, rebuild, restart, setView, touch, shareUrl, seek, pickAt,
+  cam(p, t) { camAnim = null; camera.position.set(...p); controls.target.set(...t); controls.update(); dirty = true; } };
 
 applyHash();
 resize(); rebuild(); setView(state.view, false); paintLegend();

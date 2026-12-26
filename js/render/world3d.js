@@ -30,7 +30,12 @@ export function heatCss(density, palName) {
 }
 
 // 带热力图格子的胶囊体。局部坐标：X=e1，Y=轴向，Z=e2。
-function heatCapsuleGeometry(r, len, taper = [1, 1]) {
+// shape：沿轴线等距的粗细比例，中间用平滑插值。
+function shapeAt(shape, t) {
+  const x = Math.min(1, Math.max(0, t)) * (shape.length - 1), i = Math.min(shape.length - 2, Math.floor(x)), f = x - i;
+  return shape[i] + (shape[i + 1] - shape[i]) * f * f * (3 - 2 * f);
+}
+function heatCapsuleGeometry(r, len, shape = [1, 1]) {
   const nu = BIN_U * SUB_U, nv = BIN_V * SUB_V, total = len + 2 * r;
   const pos = new Float32Array(BIN_U * BIN_V * VERTS_PER_BIN * 3), nor = new Float32Array(pos.length), col = new Float32Array(pos.length);
   const pt = (iu, iv, P, N, o) => {
@@ -40,7 +45,7 @@ function heatCapsuleGeometry(r, len, taper = [1, 1]) {
     else if (s > len) { const d = s - len; rho = Math.sqrt(Math.max(0, r * r - d * d)); ny = d; }
     else { rho = r; ny = 0; }
     const c = Math.cos(ang), sn = Math.sin(ang);
-    const kk = taper[0] + (taper[1] - taper[0]) * Math.min(1, Math.max(0, s / len));
+    const kk = shapeAt(shape, s / len);
     rho *= kk;
     P[o] = rho * c; P[o + 1] = s; P[o + 2] = rho * sn;
     rho /= kk;
@@ -72,6 +77,26 @@ function placeOnCapsule(mesh, o, center) {
   mesh.matrix.multiplyMatrices(_Z, _B);
   mesh.matrixAutoUpdate = false;
   mesh.matrixWorldNeedsUpdate = true;
+}
+
+// 把一个普通物体（或一组物体）摆到胶囊体 o 上：局部 X = e1，Y = 轴向，Z = e1 × 轴（右手系，不会翻面）。
+function placeRH(obj, o) {
+  _v1.set(o.e1x, o.e1y, o.e1z); _v2.set(o.ux, o.uy, o.uz); _v3.crossVectors(_v1, _v2);
+  obj.matrix.makeBasis(_v1, _v2, _v3).setPosition(o.ax, o.ay, o.az * o.zs + o.zc);
+  obj.matrixAutoUpdate = false; obj.matrixWorldNeedsUpdate = true;
+}
+const _up = new THREE.Vector3(0, 1, 0);
+// 两点之间的一根圆管。
+function tube(parent, a, b, r, mat, seg = 8) {
+  const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = d.length();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), mat);
+  m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  m.quaternion.setFromUnitVectors(_up, d.divideScalar(len || 1));
+  parent.add(m); return m;
+}
+function box(parent, size, pos, rotZ, mat) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(...size), mat);
+  m.position.set(...pos); m.rotation.z = rotZ; parent.add(m); return m;
 }
 
 function roadTexture() {
@@ -139,6 +164,7 @@ const PART_DRY = {
   torso: [0.93, 0.91, 0.85], butt: [0.36, 0.39, 0.44], thigh: [0.36, 0.39, 0.44],
   head: [0.86, 0.70, 0.58], arm: [0.86, 0.70, 0.58], shin: [0.86, 0.70, 0.58],
   foot: [0.92, 0.92, 0.90], ped: [0.62, 0.64, 0.60],
+  skin: [0.86, 0.70, 0.58], sock: [0.70, 0.73, 0.77],
 };
 const TRACE_COLORS = { rider: [1.0, 0.45, 0.25], frame: [0.75, 0.75, 0.75], fender: [0.35, 0.9, 0.5], ground: [0.45, 0.7, 1.0], other: [1.0, 0.85, 0.3] };
 
@@ -159,6 +185,15 @@ export class World3D {
     this.helmetMat = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.35 });
     this.helmetMat2 = new THREE.MeshStandardMaterial({ color: 0x9fb4c4, roughness: 0.35 });
     this.darkMat = new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.6, metalness: 0.4 });
+    this.metalMat = new THREE.MeshStandardMaterial({ color: 0xb9c0c8, roughness: 0.35, metalness: 0.85 });
+    this.rubberMat = new THREE.MeshStandardMaterial({ color: 0x222428, roughness: 0.95 });
+    this.skinMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(...PART_DRY.skin), roughness: 0.8 });
+    this.jerseyMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(...PART_DRY.torso), roughness: 0.8 });
+    this.lensMat = new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.15, metalness: 0.6 });
+    this.bottleMat = new THREE.MeshStandardMaterial({ color: 0xd9e3ec, roughness: 0.5 });
+    this.tailMat = new THREE.MeshStandardMaterial({ color: 0xff3b30, emissive: 0xaa1510, roughness: 0.4 });
+    this.headlightMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xbfc4b0, roughness: 0.3 });
+    this.spokeDarkMat = new THREE.LineBasicMaterial({ color: 0x30353b });
     this.shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false });
     this.frameMat = new THREE.MeshStandardMaterial({ color: 0xc8402e, roughness: 0.5, metalness: 0.3 });
     this.ghostFrameMat = new THREE.MeshStandardMaterial({ color: 0x5f7f52, roughness: 0.5, metalness: 0.3 });
@@ -212,6 +247,7 @@ export class World3D {
     this.points.geometry.setAttribute('size', new THREE.BufferAttribute(sim.pd, 1).setUsage(THREE.DynamicDrawUsage));
     this.points.geometry.setAttribute('src', new THREE.BufferAttribute(sim.psrc, 1).setUsage(THREE.DynamicDrawUsage));
     this.heats = [];
+    this.liveExtras = [];   // 要跟着腿动的外观件
 
     // 水泊
     if (c.endless) {
@@ -229,7 +265,15 @@ export class World3D {
     // 主车
     this.bike = new THREE.Group(); this.dyn.add(this.bike);
     this.wheelsMain = this._buildBike(this.bike, sim.main, sim.main.nRider, this.frameMat, c);
-    for (const s of sim.main.shells) this.bike.add(this._fenderMesh(s));
+    for (const s of sim.main.shells) {
+      this.bike.add(this._fenderMesh(s));
+      // 支撑杆：从轮轴到挡泥板两侧
+      const pts = [];
+      for (const th of [s.th0 + 0.15 * (s.th1 - s.th0), s.th0 + 0.85 * (s.th1 - s.th0)]) for (const z of [-1, 1])
+        pts.push(s.cx, s.cy, z * 0.07, s.cx - s.rf * Math.sin(th), s.cy - s.rf * Math.cos(th), z * s.halfW);
+      const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      this.bike.add(new THREE.LineSegments(sg, this.spokeDarkMat));
+    }
     if (sim.umb) this._umbrella(this.bike, sim.umb);
     // 后车
     this.followerGroup = null;
@@ -250,11 +294,17 @@ export class World3D {
   }
 
   _heatMesh(parent, o, who) {
-    const m = new THREE.Mesh(heatCapsuleGeometry(o.r, o.len, o.src.taper), this.heatMat);
+    const m = new THREE.Mesh(heatCapsuleGeometry(o.r, o.len, o.src.shape || o.src.taper), this.heatMat);
     placeOnCapsule(m, o, false);
     parent.add(m);
     m.userData.heat = this.heats.length;
-    this.heats.push({ mesh: m, who, cap: o, dry: PART_DRY[o.src.look || o.part] || PALETTES.water.dry, area: Math.PI * 2 * o.r * (o.len + 2 * o.r) * Math.sqrt(o.zs) / (BIN_U * BIN_V) });
+    // 每一圈格子的干燥底色：有 tone 的部件分两段（袖口、裤脚、袜子）
+    const base = PART_DRY[o.src.look || o.part] || PALETTES.water.dry, tone = o.src.tone, dryU = [];
+    for (let bu = 0; bu < BIN_U; bu++) {
+      const t = (-o.r + (o.len + 2 * o.r) * (bu + 0.5) / BIN_U) / (o.len || 1);
+      dryU.push(tone ? PART_DRY[t < tone[1] ? tone[0] : tone[2]] : base);
+    }
+    this.heats.push({ mesh: m, who, cap: o, dryU, area: Math.PI * 2 * o.r * (o.len + 2 * o.r) * Math.sqrt(o.zs) / (BIN_U * BIN_V) });
     return m;
   }
 
@@ -263,11 +313,12 @@ export class World3D {
       const o = group.caps[i];
       if (i < nRider) this._heatMesh(parent, o, frameMat === this.frameMat ? 'main' : 'follower');
       else {
-        const m = new THREE.Mesh(new THREE.CapsuleGeometry(o.r, o.len, 3, 10), frameMat);
+        const m = new THREE.Mesh(new THREE.CapsuleGeometry(o.r, o.len, 4, 12), o.src.look === 'dark' ? this.darkMat : frameMat);
         placeOnCapsule(m, o, true); parent.add(m);
       }
     }
-    this._riderExtras(parent, group, frameMat === this.frameMat ? this.helmetMat : this.helmetMat2);
+    this._riderExtras(parent, group, frameMat === this.frameMat ? this.helmetMat : this.helmetMat2, frameMat === this.frameMat);
+    this._bikeExtras(parent, c);
     // 曲柄、脚踏、牙盘（只是外观）
     const lay = bikeLayout(c), crank = new THREE.Group();
     crank.position.set(lay.bb[0], lay.bb[1], 0);
@@ -278,8 +329,11 @@ export class World3D {
       ped.position.set(sgn * CRANK_LEN, 0, sgn * 0.125); crank.add(ped);
       ped.userData.pedal = true;
     }
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.004, 32), this.darkMat);
-    ring.rotation.x = Math.PI / 2; ring.position.z = 0.05; crank.add(ring);
+    // 牙盘：齿圈加五爪
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.076, 0.098, 44), new THREE.MeshStandardMaterial({ color: 0x3a4048, roughness: 0.4, metalness: 0.8, side: THREE.DoubleSide }));
+    ring.position.z = 0.05; crank.add(ring);
+    for (let k = 0; k < 5; k++) { const a = k * Math.PI * 2 / 5 + 0.3; box(crank, [0.08, 0.012, 0.005], [0.04 * Math.cos(a), 0.04 * Math.sin(a), 0.05], a, this.darkMat); }
+    tube(crank, [0, 0, -0.085], [0, 0, 0.085], 0.012, this.metalMat);
     parent.add(crank);
     const shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 32), this.shadowMat);
     shadow.rotation.x = -Math.PI / 2; shadow.scale.set(c.wheelbase / 2 + c.R + 0.1, 0.3, 1);
@@ -288,43 +342,118 @@ export class World3D {
     wheels.crank = crank;
     const rt = c.tireW / 2;
     for (const hubX of [0, c.wheelbase]) {
-      const w = new THREE.Group(); w.position.set(hubX, c.R, 0);
-      w.add(new THREE.Mesh(new THREE.TorusGeometry(c.R - rt, rt, 10, 48), this.tireMat));
-      w.add(new THREE.Mesh(new THREE.TorusGeometry(c.R - 2 * rt - 0.008, 0.008, 6, 48), this.rimMat));
-      const sp = [], rr = c.R - 2 * rt - 0.008;
-      for (let k = 0; k < 16; k++) { const a = k * Math.PI / 8; sp.push(0, 0, 0, rr * Math.cos(a), rr * Math.sin(a), 0); }
+      const rear = hubX === 0, w = new THREE.Group(); w.position.set(hubX, c.R, 0);
+      w.add(new THREE.Mesh(new THREE.TorusGeometry(c.R - rt, rt, 12, 64), this.tireMat));
+      // 轮圈：有一定深度的截面绕一圈
+      const ro = c.R - 2 * rt + 0.003, hw = Math.max(0.009, rt * 0.75);
+      const rim = new THREE.Mesh(new THREE.LatheGeometry([[ro - 0.022, -hw * 0.55], [ro, -hw], [ro, hw], [ro - 0.022, hw * 0.55], [ro - 0.022, -hw * 0.55]].map(p => new THREE.Vector2(p[0], p[1])), 64), this.rimMat);
+      rim.rotation.x = Math.PI / 2; w.add(rim);
+      // 花鼓和辐条：28 根，左右交替，切向编法
+      const hl = rear ? 0.065 : 0.05, fr = 0.022, rr = ro - 0.02, sp = [];
+      tube(w, [0, 0, -hl], [0, 0, hl], 0.014, this.metalMat);
+      for (const zf of [-1, 1]) { const fl = new THREE.Mesh(new THREE.CylinderGeometry(fr, fr, 0.004, 20), this.metalMat); fl.rotation.x = Math.PI / 2; fl.position.z = zf * (hl - 0.02); w.add(fl); }
+      for (let k = 0; k < 28; k++) {
+        const a = k * Math.PI * 2 / 28, side = k % 2 ? 1 : -1, lead = (k % 4 < 2 ? 1 : -1) * 1.1;
+        sp.push(fr * Math.cos(a + lead), fr * Math.sin(a + lead), side * (hl - 0.02), rr * Math.cos(a), rr * Math.sin(a), 0);
+      }
       const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
       w.add(new THREE.LineSegments(sg, this.spokeMat));
+      if (rear) for (const [k, cr] of [[0, 0.046], [1, 0.038], [2, 0.03]]) { const cog = new THREE.Mesh(new THREE.CylinderGeometry(cr, cr, 0.004, 28), this.metalMat); cog.rotation.x = Math.PI / 2; cog.position.z = 0.036 + k * 0.007; w.add(cog); }
+      // 气门嘴
+      box(w, [0.006, 0.035, 0.006], [0, -(ro - 0.035), 0], 0, this.darkMat);
       parent.add(w); wheels.push(w);
     }
     return wheels;
   }
 
+  // 车上的细节：传动、车把、座杆、刹车、水壶、车灯。只是外观，不参与碰撞。
+  _bikeExtras(parent, c) {
+    const g = bikeLayout(c), R = c.R, dk = this.darkMat, mt = this.metalMat;
+    // 链条和后拨
+    const zc = 0.047, Rc = 0.097, rc = 0.04;
+    tube(parent, [g.bb[0], g.bb[1] + Rc, zc], [0, R + rc, zc], 0.004, dk, 5);
+    const dp = [0.035, R - 0.115];
+    tube(parent, [g.bb[0], g.bb[1] - Rc, zc], [dp[0], dp[1] - 0.018, zc], 0.004, dk, 5);
+    tube(parent, [dp[0] + 0.018, dp[1], zc], [0.012, R - rc, zc], 0.004, dk, 5);
+    box(parent, [0.03, 0.085, 0.014], [0.03, R - 0.075, zc + 0.012], 0.25, dk);
+    for (const yy of [dp[1], R - 0.07]) { const pu = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.006, 14), mt); pu.rotation.x = Math.PI / 2; pu.position.set(dp[0], yy, zc); parent.add(pu); }
+    // 座杆（银色）和坐垫下的尾灯
+    const st = [g.saddle[0] - g.cluster[0], g.saddle[1] - 0.04 - g.cluster[1]], sl = Math.hypot(st[0], st[1]) || 1;
+    tube(parent, [g.cluster[0] + st[0] / sl * 0.03, g.cluster[1] + st[1] / sl * 0.03, 0], [g.saddle[0], g.saddle[1] - 0.045, 0], 0.0195, mt, 12);
+    box(parent, [0.02, 0.045, 0.035], [g.saddle[0] - 0.035, g.saddle[1] - 0.1, 0], 0.28, this.tailMat);
+    // 车把：趴得低用弯把，否则用平把
+    const bx = g.bar[0], by = g.bar[1];
+    if (c.lean < 50) {
+      for (const s of [1, -1]) {
+        const z = 0.2 * s, pts = [[bx, by, z], [bx + 0.075, by, z], [bx + 0.105, by - 0.04, z], [bx + 0.075, by - 0.115, z], [bx - 0.02, by - 0.13, z]].map(p => new THREE.Vector3(...p));
+        parent.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.0125, 8), dk));
+        tube(parent, [bx + 0.07, by + 0.005, z], [bx + 0.105, by + 0.05, z], 0.017, this.rubberMat, 10);   // 手变头
+        tube(parent, [bx + 0.105, by + 0.035, z], [bx + 0.1, by - 0.09, z], 0.006, mt, 6);                // 刹车把
+      }
+    } else {
+      for (const s of [1, -1]) {
+        tube(parent, [bx, by, 0.2 * s], [bx, by, 0.3 * s], 0.014, dk, 10);
+        tube(parent, [bx, by, 0.215 * s], [bx, by, 0.3 * s], 0.018, this.rubberMat, 12);                   // 握把
+        tube(parent, [bx + 0.03, by - 0.01, 0.2 * s], [bx + 0.05, by - 0.025, 0.29 * s], 0.005, mt, 6);    // 刹车把
+      }
+    }
+    // 车头灯
+    box(parent, [0.04, 0.03, 0.035], [bx + 0.035, by - 0.03, 0], 0, dk);
+    box(parent, [0.006, 0.024, 0.028], [bx + 0.057, by - 0.03, 0], 0, this.headlightMat);
+    // 前后刹车夹器
+    box(parent, [0.03, 0.05, 0.07], [g.crown[0] + 0.012, g.crown[1] - 0.012, 0], -0.3, dk);
+    const sd = [g.cluster[0], g.cluster[1] - R], sn = Math.hypot(sd[0], sd[1]) || 1;
+    box(parent, [0.03, 0.045, 0.07], [sd[0] / sn * (R + 0.03), R + sd[1] / sn * (R + 0.03), 0], -0.4, dk);
+    // 水壶（车架够大时）
+    const dt = [g.crown[0] - g.bb[0], g.crown[1] + 0.03 - g.bb[1]], dl = Math.hypot(dt[0], dt[1]);
+    if (dl > 0.5) {
+      const ux = dt[0] / dl, uy = dt[1] / dl, px = g.bb[0] + ux * dl * 0.42 - uy * 0.052, py = g.bb[1] + uy * dl * 0.42 + ux * 0.052;
+      tube(parent, [px - ux * 0.085, py - uy * 0.085, 0], [px + ux * 0.065, py + uy * 0.065, 0], 0.034, this.bottleMat, 16);
+      tube(parent, [px + ux * 0.065, py + uy * 0.065, 0], [px + ux * 0.1, py + uy * 0.1, 0], 0.02, dk, 12);
+    }
+    // 前后轴的快拆
+    for (const hx of [0, c.wheelbase]) tube(parent, [hx, R, -0.075], [hx, R, 0.075], 0.006, dk, 6);
+  }
+
   // 头盔和手（只是外观，不参与碰撞和热力图）。
-  _riderExtras(parent, group, helmetMat) {
-    const head = group.caps[RIDER_IDX.head], hx = head.ax + head.ux * head.len / 2, hy = head.ay + head.uy * head.len / 2;
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(head.r * 1.13, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), helmetMat);
-    helmet.scale.set(1.18, 1, 0.98); helmet.position.set(hx - 0.012, hy + 0.012, 0); helmet.rotation.z = -0.28;
-    parent.add(helmet);
-    const skin = new THREE.MeshStandardMaterial({ color: new THREE.Color(...PART_DRY.arm), roughness: 0.8 });
+  _riderExtras(parent, group, helmetMat, live) {
+    const caps = group.caps, skin = this.skinMat;
+    // 头：头盔（带通风槽和帽檐）、眼镜、鼻子，整体略向前低
+    const head = caps[RIDER_IDX.head], hx = head.ax + head.ux * head.len / 2, hy = head.ay + head.uy * head.len / 2, hr = head.r;
+    const hg = new THREE.Group(); hg.position.set(hx, hy, 0); hg.rotation.z = -0.2; parent.add(hg);
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(hr * 1.14, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.53), helmetMat);
+    helmet.scale.set(1.22, 1, 1.0); helmet.position.set(-0.016, 0.012, 0); helmet.rotation.z = -0.06; hg.add(helmet);
+    for (const z of [-0.042, 0, 0.042]) {
+      const vent = new THREE.Mesh(new THREE.CapsuleGeometry(0.007, 0.085 - Math.abs(z) * 0.5, 3, 8), this.darkMat);
+      vent.rotation.z = Math.PI / 2 - 0.12; vent.position.set(-0.012, hr * 1.14 + 0.006 - Math.abs(z) * 0.2, z); hg.add(vent);
+    }
+    box(hg, [0.075, 0.008, 0.135], [0.098, 0.045, 0], -0.18, helmetMat);            // 帽檐
+    // 眼镜：绕脸半圈的一条镜片带
+    const lens = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.97, 0.012, 8, 28, Math.PI * 0.95), this.lensMat);
+    lens.rotation.set(Math.PI / 2, 0, 0); lens.rotation.z = -Math.PI * 0.475; lens.scale.set(1, 1, 1.5); lens.position.set(0.004, -0.014, 0); hg.add(lens);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), skin); nose.scale.set(1.1, 1.3, 0.9); nose.position.set(hr * 0.98, -0.042, 0); hg.add(nose);
+    for (const z of [-hr * 0.98, hr * 0.98]) { const ear = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), skin); ear.scale.set(0.7, 1, 0.4); ear.position.set(-0.005, -0.012, z); hg.add(ear); }
+    // 手：手掌、握着的手指、拇指
     for (const k of [RIDER_IDX.foreR, RIDER_IDX.foreL]) {
-      const f = group.caps[k];
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.04, 14, 10), skin);
-      hand.scale.set(1.15, 0.8, 0.9);
-      hand.position.set(f.ax + f.ux * f.len, f.ay + f.uy * f.len, (f.az + f.uz * f.len) * f.zs + f.zc);
-      parent.add(hand);
+      const f = caps[k], gr = new THREE.Group(); placeRH(gr, f); parent.add(gr);
+      const palm = new THREE.Mesh(new THREE.SphereGeometry(0.036, 14, 10), skin); palm.scale.set(0.7, 1.15, 1.1); palm.position.set(0, f.len + 0.02, 0); gr.add(palm);
+      const fingers = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.05, 3, 8), skin); fingers.rotation.x = Math.PI / 2; fingers.position.set(0.026, f.len + 0.05, 0); gr.add(fingers);
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.028, 3, 8), skin); thumb.rotation.z = 0.9; thumb.position.set(0.012, f.len + 0.022, 0.04 * Math.sign(f.az * f.zs + f.zc || 1)); gr.add(thumb);
     }
     // 肩膀：上臂根部的圆球，把手臂和躯干接顺
-    const jersey = new THREE.MeshStandardMaterial({ color: new THREE.Color(...PART_DRY.torso), roughness: 0.8 });
     for (const k of [RIDER_IDX.armR, RIDER_IDX.armL]) {
-      const a = group.caps[k];
-      const sh = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 12), jersey);
-      sh.position.set(a.ax, a.ay, a.az * a.zs + a.zc - Math.sign(a.az * a.zs + a.zc) * 0.012);
-      parent.add(sh);
+      const a = caps[k], z = a.az * a.zs + a.zc;
+      const sh = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 12), this.jerseyMat);
+      sh.position.set(a.ax, a.ay, z - Math.sign(z) * 0.012); parent.add(sh);
     }
-    // 头盔的帽檐
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.008, 0.13), helmetMat);
-    visor.position.set(hx + 0.105, hy + 0.035, 0); visor.rotation.z = -0.35; parent.add(visor);
+    // 鞋：鞋底和鞋头，跟着脚动
+    for (const side of [0, 1]) {
+      const idx = RIDER_IDX.legStart + side * 3 + 2, f = caps[idx], gr = new THREE.Group(); placeRH(gr, f); parent.add(gr);
+      box(gr, [0.014, f.len + 0.085, 0.082], [f.r * 0.92, f.len / 2 + 0.004, 0], 0, this.rubberMat);
+      const toe = new THREE.Mesh(new THREE.SphereGeometry(f.r * 0.86, 12, 8), this.rubberMat); toe.scale.set(0.5, 0.7, 0.95); toe.position.set(f.r * 0.45, f.len + 0.03, 0); gr.add(toe);
+      box(gr, [0.004, 0.06, 0.05], [-f.r * 0.98, f.len * 0.45, 0], 0, this.darkMat);   // 鞋带扣
+      if (live) this.liveExtras.push({ obj: gr, idx });
+    }
   }
 
   // 伞：八片伞面的浅锥，底面就是碰撞用的圆盘；伞柄只是外观。
@@ -396,7 +525,7 @@ export class World3D {
       const bins = h.cap.bins, attr = h.mesh.geometry.attributes.color, arr = attr.array;
       const tmp = [0, 0, 0];
       for (let b = 0; b < bins.length; b++) {
-        heatColor(this.showHeat ? bins[b] * 1e6 / h.area : 0, pal, tmp, 0, h.dry);
+        heatColor(this.showHeat ? bins[b] * 1e6 / h.area : 0, pal, tmp, 0, h.dryU[(b / BIN_V) | 0]);
         let o = b * VERTS_PER_BIN * 3;
         if (!force && Math.abs(arr[o] - tmp[0]) < 1e-4 && Math.abs(arr[o + 1] - tmp[1]) < 1e-4) continue;
         for (let v = 0; v < VERTS_PER_BIN; v++, o += 3) { arr[o] = tmp[0]; arr[o + 1] = tmp[1]; arr[o + 2] = tmp[2]; }
@@ -414,6 +543,7 @@ export class World3D {
     // 腿
     const n = sim.main.nRider;
     for (let i = 0; i < n; i++) placeOnCapsule(this.heats[i].mesh, sim.main.caps[i], false);
+    for (const e of this.liveExtras) placeRH(e.obj, sim.main.caps[e.idx]);
     const rot = -xw / c.R;
     for (const w of this.wheelsMain) w.rotation.z = rot;
     this.wheelsMain.crank.rotation.z = sim.crank;

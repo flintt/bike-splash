@@ -50,14 +50,14 @@ export function bikeLayout(cfg) {
 export function frameCapsules(cfg) {
   const g = bikeLayout(cfg), t = 0.018;
   const [bbX, bbY] = g.bb, R = g.R, L = g.L;
-  const c = [];
+  const c = [], dark = (cp) => { cp.look = 'dark'; return cp; };
   c.push(cap('frame', [bbX, bbY, 0], [g.saddle[0], g.saddle[1] - 0.04, 0], t));             // 立管与座杆
   c.push(cap('frame', [g.cluster[0], g.cluster[1], 0], [g.headTop[0], g.headTop[1] - 0.03, 0], t)); // 上管
   c.push(cap('frame', [bbX, bbY, 0], [g.crown[0], g.crown[1] + 0.03, 0], 0.022));           // 下管
   c.push(cap('frame', [g.crown[0], g.crown[1], 0], [g.headTop[0], g.headTop[1], 0], 0.022)); // 头管
-  c.push(cap('frame', [g.headTop[0], g.headTop[1], 0], [g.bar[0], g.bar[1], 0], 0.015));    // 把立
-  c.push(cap('frame', [g.bar[0], g.bar[1], -0.2], [g.bar[0], g.bar[1], 0.2], 0.014));       // 车把
-  c.push(cap('frame', [g.saddle[0] - 0.12, SADDLE_Y - 0.02, 0], [g.saddle[0] + 0.13, SADDLE_Y - 0.02, 0], 0.025, 2.6)); // 坐垫
+  c.push(dark(cap('frame', [g.headTop[0], g.headTop[1], 0], [g.bar[0], g.bar[1], 0], 0.015)));    // 把立
+  c.push(dark(cap('frame', [g.bar[0], g.bar[1], -0.2], [g.bar[0], g.bar[1], 0.2], 0.014)));       // 车把
+  c.push(dark(cap('frame', [g.saddle[0] - 0.12, SADDLE_Y - 0.02, 0], [g.saddle[0] + 0.13, SADDLE_Y - 0.02, 0], 0.025, 2.6))); // 坐垫
   for (const s of [-1, 1]) {
     c.push(cap('frame', [bbX, bbY, 0.03 * s], [0, R, 0.07 * s], 0.011));                    // 后下叉
     c.push(cap('frame', [g.cluster[0], g.cluster[1], 0.025 * s], [0, R, 0.07 * s], 0.009)); // 后上叉
@@ -88,33 +88,34 @@ export function umbrellaPose(cfg) {
 }
 
 // 骑行者（胶囊体，顺序固定，见 RIDER_IDX；腿随曲柄角变化）。crank：右脚曲柄角，弧度。
-// taper 只影响外观：胶囊体两端的粗细比例（碰撞仍用半径 r）。
+// shape 和 tone 只影响外观：shape 是沿轴线的粗细比例（碰撞仍用半径 r），
+// tone 是 [近端配色, 分界位置(0–1), 远端配色]，用来画袖口、裤脚、袜子。
 export const RIDER_IDX = { head: 3, armR: 5, foreR: 6, armL: 7, foreL: 8, legStart: 9 };
 export function riderCapsules(cfg, crank = 0.6) {
   const { g, dir, hip, sh, neck, head: hc } = riderPose(cfg);
   const c = [];
-  const T = (cp, k0, k1) => { cp.taper = [k0, k1]; return cp; };
+  const T = (cp, shape, tone) => { cp.shape = shape; if (tone) cp.tone = tone; return cp; };
   // 躯干分两段，趴得越低背越拱
   const arch = 0.035 * Math.min(1, Math.max(0, (70 - cfg.lean) / 40));
   const mid = [hip[0] + 0.27 * dir[0] - arch * dir[1], hip[1] + 0.27 * dir[1] + arch * dir[0]];
-  c.push(T(cap('torso', [mid[0], mid[1], 0], [sh[0] - 0.03 * dir[0], sh[1] - 0.03 * dir[1], 0], 0.105, 1.75), 0.93, 1.06)); // 胸
-  c.push(T(cap('torso', [hip[0] + 0.05 * dir[0], hip[1] + 0.05 * dir[1], 0], [mid[0], mid[1], 0], 0.098, 1.5), 1.0, 0.97));   // 腰腹
+  c.push(T(cap('torso', [mid[0], mid[1], 0], [sh[0] - 0.03 * dir[0], sh[1] - 0.03 * dir[1], 0], 0.105, 1.75), [0.94, 0.99, 1.05, 1.08, 1.02])); // 胸
+  c.push(T(cap('torso', [hip[0] + 0.05 * dir[0], hip[1] + 0.05 * dir[1], 0], [mid[0], mid[1], 0], 0.098, 1.5), [1.03, 0.98, 0.94, 0.94, 0.97]));   // 腰腹
   c.push(cap('butt', [hip[0] - 0.02, hip[1] - 0.01, 0], [hip[0] + 0.04, hip[1], 0], 0.105, 1.5));
   const nx = neck[0], ny = neck[1];
   c.push(cap('head', [hc[0] - 0.012, hc[1], 0], [hc[0] + 0.012, hc[1], 0], 0.095));
-  c.push(cap('head', [sh[0] + 0.03 * nx, sh[1] + 0.03 * ny, 0], [sh[0] + 0.11 * nx + 0.01, sh[1] + 0.11 * ny, 0], 0.048)); // 脖子
+  c.push(T(cap('head', [sh[0] + 0.03 * nx, sh[1] + 0.03 * ny, 0], [sh[0] + 0.11 * nx + 0.01, sh[1] + 0.11 * ny, 0], 0.048), [1.15, 1.0, 0.95])); // 脖子
   // 手臂：两手扶把；打伞时右手举伞
   const umb = umbrellaPose(cfg);
   for (const s of [1, -1]) {
     const S = [sh[0] - 0.01, sh[1] - 0.03];
     if (s === 1 && umb) {
       const H = umb.hand, E = ik2(S, H, 0.30, 0.28, -1);
-      c.push(T(cap('arm', [S[0], S[1], 0.19], [E[0], E[1], 0.21], 0.042), 1.12, 0.88));
-      c.push(T(cap('arm', [E[0], E[1], 0.21], [H[0], H[1], H[2]], 0.034), 1.1, 0.82));
+      c.push(T(cap('arm', [S[0], S[1], 0.19], [E[0], E[1], 0.21], 0.042), ARM_UP, SLEEVE));
+      c.push(T(cap('arm', [E[0], E[1], 0.21], [H[0], H[1], H[2]], 0.034), ARM_LO));
     } else {
       const H = [g.bar[0], g.bar[1] + 0.035], E = ik2(S, H, 0.30, 0.28, -1);
-      c.push(T(cap('arm', [S[0], S[1], 0.19 * s], [E[0], E[1], 0.215 * s], 0.042), 1.12, 0.88));
-      c.push(T(cap('arm', [E[0], E[1], 0.215 * s], [H[0], H[1], 0.2 * s], 0.034), 1.1, 0.82));
+      c.push(T(cap('arm', [S[0], S[1], 0.19 * s], [E[0], E[1], 0.215 * s], 0.042), ARM_UP, SLEEVE));
+      c.push(T(cap('arm', [E[0], E[1], 0.215 * s], [H[0], H[1], 0.2 * s], 0.034), ARM_LO));
     }
   }
   for (const s of [1, -1]) {
@@ -122,12 +123,13 @@ export function riderCapsules(cfg, crank = 0.6) {
     const ped = [g.bb[0] + CRANK * Math.cos(ps), g.bb[1] + CRANK * Math.sin(ps)];
     const An = [ped[0] - 0.04, ped[1] + 0.10], Hj = [hip[0], hip[1] - 0.03];
     const K = ik2(Hj, An, 0.43, 0.42, 1);
-    c.push(T(cap('thigh', [Hj[0], Hj[1], 0.09 * s], [K[0], K[1], 0.11 * s], 0.066), 1.18, 0.82));
-    c.push(T(cap('shin', [K[0], K[1], 0.11 * s], [An[0], An[1], 0.12 * s], 0.045), 1.15, 0.78));
-    c.push(T(cap('foot', [An[0] - 0.055, An[1] - 0.065, 0.12 * s], [An[0] + 0.15, An[1] - 0.09, 0.12 * s], 0.04), 1.05, 0.9));
+    c.push(T(cap('thigh', [Hj[0], Hj[1], 0.09 * s], [K[0], K[1], 0.11 * s], 0.066), [1.2, 1.17, 1.06, 0.93, 0.84], ['butt', 0.8, 'skin']));
+    c.push(T(cap('shin', [K[0], K[1], 0.11 * s], [An[0], An[1], 0.12 * s], 0.045), [0.98, 1.2, 1.12, 0.86, 0.7], ['skin', 0.8, 'sock']));
+    c.push(T(cap('foot', [An[0] - 0.055, An[1] - 0.065, 0.12 * s], [An[0] + 0.15, An[1] - 0.09, 0.12 * s], 0.04), [0.95, 1.08, 1.04, 0.95, 0.8]));
   }
   return c;
 }
+const ARM_UP = [1.16, 1.12, 1.0, 0.9, 0.86], ARM_LO = [1.05, 1.14, 1.0, 0.84, 0.74], SLEEVE = ['torso', 0.5, 'skin'];
 export const RIDER_LEG_START = RIDER_IDX.legStart; // 腿部胶囊体的起始下标（之后 6 个）
 export const CRANK_LEN = CRANK;
 
